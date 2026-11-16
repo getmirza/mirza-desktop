@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>دیکتهٔ میرزا</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/logo.svg" alt="" width="36" height="36" />
+        <h1>دیکتهٔ میرزا</h1>
+      </header>
+
+      <section id="notice" class="notice" role="status" aria-live="polite" hidden>
+        <p id="notice-text"></p>
+        <button id="notice-close" class="plain" type="button" aria-label="بستن پیام">×</button>
+      </section>
+
+      <!-- Not signed in -->
+      <section id="view-signed-out" class="card center" hidden>
+        <p class="lead">هر جا می‌نویسید، میان‌بر را بزنید و حرف بزنید؛ متن همان‌جا نوشته می‌شود.</p>
+        <p>برای شروع، با حساب میرزا وارد شوید.</p>
+        <button id="sign-in" class="primary" type="button">ورود با حساب میرزا</button>
+      </section>
+
+      <!-- Waiting for the user to confirm the code in the browser -->
+      <section id="view-waiting" class="card center" hidden>
+        <p>صفحهٔ ورود میرزا در مرورگر باز شد. این کد را آن‌جا تأیید کنید:</p>
+        <p id="user-code" class="code" dir="ltr"></p>
+        <p class="muted">بعد از تأیید، همین پنجره خودش وارد می‌شود.</p>
+        <button id="open-page" class="secondary" type="button">دوباره باز کردن صفحهٔ ورود</button>
+        <p class="muted small">اگر صفحه باز نشد، این نشانی را در مرورگر بنویسید:</p>
+        <p id="verification-uri" class="small" dir="ltr"></p>
+        <button id="cancel-sign-in" class="plain" type="button">انصراف</button>
+      </section>
+
+      <!-- Signed in -->
+      <section id="view-main" hidden>
+        <div class="card center">
+          <button id="toggle" class="mic" type="button" aria-pressed="false">
+            <span id="toggle-label">شروع دیکته</span>
+          </button>
+          <p id="status" class="status"></p>
+          <p class="muted">
+            در هر برنامه‌ای <kbd id="shortcut-hint" dir="ltr"></kbd> را بزنید، حرف بزنید و دوباره همان را بزنید.
+          </p>
+        </div>
+
+        <p id="copy-only" class="banner" hidden>
+          در این میزکار (Wayland) برنامه نمی‌تواند خودش متن را در برنامه‌های دیگر بگذارد. بعد از هر دیکته متن کپی می‌شود؛ خودتان <kbd dir="ltr">Ctrl+V</kbd> را بزنید.
+        </p>
+        <p id="accessibility" class="banner" hidden>
+          برای این‌که متن خودش نوشته شود، در تنظیمات مک به «Mirza Dictation» اجازهٔ Accessibility بدهید. تا آن وقت متن فقط کپی می‌شود.
+          <button id="open-accessibility" class="plain" type="button">باز کردن تنظیمات</button>
+        </p>
+
+        <div class="card">
+          <h2>آخرین متن</h2>
+          <p id="live-text" class="live" dir="auto"></p>
+        </div>
+
+        <div class="card">
+          <h2>میان‌بر دیکته</h2>
+          <div class="row">
+            <kbd id="shortcut" dir="ltr"></kbd>
+            <button id="change-shortcut" class="secondary" type="button">تغییر</button>
+          </div>
+          <p id="shortcut-message" class="small" hidden></p>
+        </div>
+
+        <footer>
+          <span id="account" dir="auto"></span>
+          <button id="sign-out" class="plain" type="button">بیرون آمدن از حساب</button>
+        </footer>
+      </section>
+
+      <p id="version" class="muted small version" dir="ltr"></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
