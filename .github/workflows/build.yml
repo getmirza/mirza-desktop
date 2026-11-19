@@ -25,7 +25,9 @@ jobs:
       matrix:
         include:
           - name: linux
-            os: ubuntu-latest
+            # Oldest supported Ubuntu: the AppImage carries the build machine's libraries and needs its glibc or newer.
+            # Built on ubuntu-latest it needed glibc 2.43 and did not start on Debian 13 (2.41) (test, 2026-11-19).
+            os: ubuntu-22.04
             targets: ""
             tauri_args: ""
           - name: macos
