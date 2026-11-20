@@ -3,10 +3,12 @@
 
 mod support;
 
-use mirza_desktop_core::api::Api;
+use std::time::Duration;
+
+use mirza_desktop_core::api::{cleanup_failed_fa, Api, CLEANUP_WAIT};
 use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::subscription::{buy_error_fa, Subscription};
-use support::{reply, FakeServer};
+use support::{reply, FakeServer, Reply};
 
 #[tokio::test]
 async fn the_subscription_is_read_with_the_users_token() {
@@ -183,6 +185,123 @@ async fn a_refused_purchase_asks_to_sign_in_again() {
         buy_error_fa(&error),
         "صفحهٔ پرداخت اکنون باز نشد. کمی بعد دوباره امتحان کنید."
     );
+}
+
+#[tokio::test]
+async fn cleanup_sends_the_text_the_mode_and_the_task_and_returns_the_clean_text() {
+    let server = FakeServer::start(|_| {
+        reply(
+            200,
+            r#"{"text":"فردا ساعت ده با تیم جلسه داریم.","uid":"c-1"}"#,
+        )
+    })
+    .await;
+    let base = server.api_base();
+    let api = Api {
+        http: &server.http,
+        api_base: &base,
+        token: "tok-1",
+    };
+
+    let cleaned = api
+        .cleanup(
+            "فردا ساعت ده با تیم جلسه داریم",
+            "speed",
+            Some("0193-abc"),
+            CLEANUP_WAIT,
+        )
+        .await;
+    assert_eq!(cleaned.as_deref(), Ok("فردا ساعت ده با تیم جلسه داریم."));
+    // Without a live transcription (the whole-recording path) no task is named.
+    api.cleanup("متن", "accuracy", None, CLEANUP_WAIT)
+        .await
+        .unwrap();
+
+    let asked = server.asked();
+    assert_eq!(asked[0].method, "POST");
+    assert_eq!(asked[0].path, "/api/ai/v1/dictation/cleanup");
+    assert_eq!(asked[0].header("authorization"), "Bearer tok-1");
+    assert_eq!(
+        asked[0].json(),
+        serde_json::json!({
+            "text": "فردا ساعت ده با تیم جلسه داریم",
+            "mode": "speed",
+            "transcribe_task_uid": "0193-abc",
+        })
+    );
+    assert_eq!(
+        asked[1].json(),
+        serde_json::json!({"text": "متن", "mode": "accuracy"})
+    );
+}
+
+#[tokio::test]
+async fn a_cleanup_slower_than_the_wait_is_given_up() {
+    let server = FakeServer::start(|_| Reply {
+        delay: Duration::from_secs(3),
+        ..reply(200, r#"{"text":"دیر","uid":"c-1"}"#)
+    })
+    .await;
+    let base = server.api_base();
+    let api = Api {
+        http: &server.http,
+        api_base: &base,
+        token: "tok-1",
+    };
+    let started = std::time::Instant::now();
+
+    let error = api
+        .cleanup("متن خام", "speed", None, Duration::from_millis(200))
+        .await
+        .unwrap_err();
+
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(error.failure, Failure::Slow);
+    assert_eq!(
+        cleanup_failed_fa(&error),
+        "بازنویسی دیر شد؛ متن خام درج شد."
+    );
+    assert_eq!(CLEANUP_WAIT, Duration::from_secs(8));
+}
+
+#[tokio::test]
+async fn a_failed_cleanup_says_why_and_never_keeps_the_text() {
+    let server = FakeServer::start(|asked| match asked.json()["mode"].as_str() {
+        Some("no-credit") => reply(
+            402,
+            r#"{"detail":"Insufficient funds","error_code":"insufficient_quota"}"#,
+        ),
+        Some("down") => reply(502, "<html>متن خام</html>"),
+        Some("empty") => reply(200, r#"{"text":"  ","uid":"c-1"}"#),
+        _ => reply(200, r#"{"uid":"c-1"}"#),
+    })
+    .await;
+    let base = server.api_base();
+    let api = Api {
+        http: &server.http,
+        api_base: &base,
+        token: "tok-1",
+    };
+    let cleanup = |mode: &'static str| api.cleanup("متن خام", mode, None, CLEANUP_WAIT);
+
+    let no_credit = cleanup("no-credit").await.unwrap_err();
+    assert_eq!(no_credit.failure, Failure::NoCredit);
+    assert_eq!(
+        cleanup_failed_fa(&no_credit),
+        "بازنویسی نشد و متن خام درج شد. اعتبارتان تمام شده است؛ از حساب میرزا اعتبار بخرید."
+    );
+    let down = cleanup("down").await.unwrap_err();
+    assert_eq!(
+        cleanup_failed_fa(&down),
+        "بازنویسی نشد و متن خام درج شد. سرور میرزا الان جواب نمی‌دهد؛ چند دقیقهٔ دیگر دوباره امتحان کنید."
+    );
+    for mode in ["empty", "missing"] {
+        let error = cleanup(mode).await.unwrap_err();
+        assert_eq!(error.failure, Failure::ServerDown, "{mode}");
+    }
+    for error in [no_credit, down] {
+        assert!(!format!("{error:?}").contains("متن خام"), "{error:?}");
+    }
 }
 
 #[tokio::test]

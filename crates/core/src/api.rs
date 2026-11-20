@@ -12,6 +12,8 @@ use crate::http::{HttpError, ReqwestForm};
 use crate::subscription::Subscription;
 
 const SHORT_WAIT: Duration = Duration::from_secs(20);
+/// The longest wait for the cleaned text; after it the text is inserted as it was said.
+pub const CLEANUP_WAIT: Duration = Duration::from_secs(8);
 
 /// A request to the Mirza service failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +42,15 @@ impl ApiError {
         self.message_fa
             .clone()
             .unwrap_or_else(|| self.failure.why_fa().to_string())
+    }
+}
+
+/// What the user reads when the cleanup failed and the text went in as it was said
+/// (the Android keyboard's sentences).
+pub fn cleanup_failed_fa(error: &ApiError) -> String {
+    match error.failure {
+        Failure::Slow => "بازنویسی دیر شد؛ متن خام درج شد.".to_string(),
+        failure => format!("بازنویسی نشد و متن خام درج شد. {}", failure.why_fa()),
     }
 }
 
@@ -136,6 +147,40 @@ impl Api<'_> {
             .and_then(|json| json.get("redirect_url")?.as_str().map(str::to_string))
             .filter(|link| link.starts_with("https://"))
             .ok_or_else(|| ApiError::answer(name, "no payment link"))
+    }
+
+    /// The dictated text with its spelling and sentences put right
+    /// (`POST /dictation/cleanup`). `mode` is `speed` or `accuracy`; `task_uid` is the
+    /// live transcription the text came from. An answer later than `wait` is an error
+    /// ([`Failure::Slow`]), and so is an empty text: the caller then keeps the raw text.
+    pub async fn cleanup(
+        &self,
+        text: &str,
+        mode: &str,
+        task_uid: Option<&str>,
+        wait: Duration,
+    ) -> Result<String, ApiError> {
+        let name = "cleanup";
+        let mut body = json!({ "text": text, "mode": mode });
+        if let Some(task_uid) = task_uid {
+            body["transcribe_task_uid"] = Value::from(task_uid);
+        }
+        let request = self
+            .http
+            .client()
+            .post(self.url("/dictation/cleanup"))
+            .header(CONTENT_TYPE, "application/json")
+            .body(body.to_string());
+        let answer = self.call(name, request, wait).await?;
+        serde_json::from_str::<Value>(&answer)
+            .ok()
+            .and_then(|json| {
+                json.get("text")?
+                    .as_str()
+                    .map(|text| text.trim().to_string())
+            })
+            .filter(|cleaned| !cleaned.is_empty())
+            .ok_or_else(|| ApiError::answer(name, "answer without a text"))
     }
 
     /// The dictation subscription: hours left and live dictations. `None` while the

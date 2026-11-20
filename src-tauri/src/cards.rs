@@ -9,7 +9,7 @@ use mirza_desktop_core::api::{Api, ApiError};
 use mirza_desktop_core::auth::{valid_access_token, TokenError};
 use mirza_desktop_core::log::{now_secs, Field};
 use mirza_desktop_core::session::PaidFrom;
-use mirza_desktop_core::settings::{Settings, SpokenLanguage};
+use mirza_desktop_core::settings::{CleanupMode, Settings, SpokenLanguage};
 use mirza_desktop_core::subscription::{buy_error_fa, PaidFromMemory, Subscription, PLANS};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -23,6 +23,7 @@ struct Known {
     /// True while a payment page is being opened.
     buying: bool,
     language: SpokenLanguage,
+    cleanup: CleanupMode,
 }
 
 pub struct Cards {
@@ -42,6 +43,7 @@ pub struct Picture {
     plans: Vec<PlanButton>,
     buying: bool,
     languages: Vec<Choice>,
+    cleanup: Vec<Choice>,
 }
 
 /// One of the choices of a setting.
@@ -85,6 +87,14 @@ impl Cards {
                     chosen: language == known.language,
                 })
                 .collect(),
+            cleanup: CleanupMode::ALL
+                .into_iter()
+                .map(|mode| Choice {
+                    code: mode.code(),
+                    title: mode.title_fa(),
+                    chosen: mode == known.cleanup,
+                })
+                .collect(),
         }
     }
 }
@@ -93,6 +103,7 @@ pub fn setup(app: &AppHandle, settings: &Settings) {
     app.manage(Cards {
         known: Mutex::new(Known {
             language: settings.language,
+            cleanup: settings.cleanup,
             ..Known::default()
         }),
         paid_from: Mutex::new(PaidFromMemory::default()),
@@ -257,6 +268,30 @@ pub fn set_language(app: AppHandle, code: String) {
         None,
         &[
             ("language", Field::Name(language.code())),
+            ("saved", Field::Bool(saved.is_ok())),
+        ],
+    );
+    publish(&app);
+}
+
+pub fn cleanup_mode(app: &AppHandle) -> CleanupMode {
+    cards(app).known().cleanup
+}
+
+/// «مرتب‌سازی متن»: one of the codes of [`CleanupMode`].
+#[tauri::command]
+pub fn set_cleanup(app: AppHandle, code: String) {
+    let Some(mode) = CleanupMode::from_code(&code) else {
+        return;
+    };
+    let shared = shared(&app);
+    cards(&app).known().cleanup = mode;
+    let saved = Settings::update(&shared.config_dir, |settings| settings.cleanup = mode);
+    shared.log.info(
+        "cleanup_changed",
+        None,
+        &[
+            ("mode", Field::Name(mode.code())),
             ("saved", Field::Bool(saved.is_ok())),
         ],
     );

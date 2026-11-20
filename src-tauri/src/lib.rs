@@ -2,6 +2,7 @@
 //! the focused app. The logic that needs no devices is in `mirza-desktop-core`.
 
 mod cards;
+mod cleanup;
 mod dictation;
 pub mod insert;
 mod keychain;
@@ -256,6 +257,7 @@ pub fn run() {
             cards::cards_refresh,
             cards::buy_plan,
             cards::set_language,
+            cards::set_cleanup,
             open_accessibility_settings,
             set_shortcut,
         ])

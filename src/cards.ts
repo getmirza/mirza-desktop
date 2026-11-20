@@ -11,6 +11,7 @@ interface Cards {
   plans: { sku: string; label: string }[];
   buying: boolean;
   languages: Choice[];
+  cleanup: Choice[];
 }
 
 interface Choice {
@@ -58,6 +59,7 @@ function render(cards: Cards): void {
   );
   element("buying").hidden = !cards.buying;
   drawChoices("languages", cards.languages, "set_language");
+  drawChoices("cleanup", cards.cleanup, "set_cleanup");
 }
 
 export async function startCards(): Promise<void> {

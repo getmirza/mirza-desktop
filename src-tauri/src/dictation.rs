@@ -12,7 +12,7 @@ use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::insert::InsertOutcome;
 use mirza_desktop_core::log::{now_secs, Field};
 use mirza_desktop_core::session::{
-    run_link, LinkEvent, SessionEvent, SessionOutcome, SessionParams,
+    run_link, LinkEvent, LinkOutcome, SessionEvent, SessionOutcome, SessionParams,
 };
 use tauri::AppHandle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -137,9 +137,16 @@ fn start(app: &AppHandle, shared: &Arc<Shared>, source: &'static str) {
     let task = (app.clone(), shared.clone(), session_id.clone());
     tauri::async_runtime::spawn(async move {
         let (app, shared, session_id) = task;
-        let outcome = transcribe(&app, &shared, &session_id, audio_rx).await;
+        let link = transcribe(&app, &shared, &session_id, audio_rx).await;
+        let mut outcome = link.session;
+        let cleanup_failed = if outcome.failure().is_none() {
+            let task_uid = link.task_uid.as_deref();
+            crate::cleanup::run(&app, &shared, &session_id, &mut outcome.text, task_uid).await
+        } else {
+            None
+        };
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            finish(&app, &shared, &session_id, outcome)
+            finish(&app, &shared, &session_id, outcome, cleanup_failed)
         })
         .await;
     });
@@ -196,7 +203,7 @@ async fn transcribe(
     shared: &Arc<Shared>,
     session_id: &str,
     audio: UnboundedReceiver<Vec<u8>>,
-) -> SessionOutcome {
+) -> LinkOutcome {
     let token = {
         let _one_at_a_time = shared.renewal.lock().await;
         valid_access_token(&shared.http, &shared.auth, &shared.tokens, now_secs()).await
@@ -205,9 +212,10 @@ async fn transcribe(
         Ok(token) => token,
         Err(TokenError::SignedOut) => {
             return SessionOutcome::not_started(Failure::SignedOut, "token renewal refused".into())
+                .into()
         }
         Err(TokenError::Transient { failure, detail }) => {
-            return SessionOutcome::not_started(failure, detail)
+            return SessionOutcome::not_started(failure, detail).into()
         }
     };
     let started = Instant::now();
@@ -217,7 +225,7 @@ async fn transcribe(
         session_id,
         crate::cards::language_hints(app),
     );
-    let link = run_link(params, audio, |event| match event {
+    run_link(params, audio, |event| match event {
         LinkEvent::Session(SessionEvent::Opened) => shared.log.info(
             "dictation_socket_open",
             Some(session_id),
@@ -237,12 +245,18 @@ async fn transcribe(
             }
         }
     })
-    .await;
-    link.session
+    .await
 }
 
 /// Inserts the text and tells the user what happened. Runs on a blocking thread.
-fn finish(app: &AppHandle, shared: &Arc<Shared>, session_id: &str, outcome: SessionOutcome) {
+/// `cleanup_failed` is the sentence about a cleanup that did not work (the text is raw).
+fn finish(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    session_id: &str,
+    outcome: SessionOutcome,
+    cleanup_failed: Option<String>,
+) {
     let id = Some(session_id);
     // A session that ended by itself (an error, a refusal) leaves the microphone on: turn it off.
     let active = {
@@ -274,7 +288,7 @@ fn finish(app: &AppHandle, shared: &Arc<Shared>, session_id: &str, outcome: Sess
         crate::cards::signed_out(app);
     }
 
-    let mut notice = None;
+    let mut notice = cleanup_failed.map(Notice::error);
     if outcome.text.is_empty() {
         let failure = failure.unwrap_or(Failure::NoSpeech);
         notice = Some(Notice::error(failure.dictation_message()));
@@ -297,7 +311,12 @@ fn finish(app: &AppHandle, shared: &Arc<Shared>, session_id: &str, outcome: Sess
                         ("paste_failed", Field::Bool(paste_failed)),
                     ],
                 );
-                notice = Some(Notice::info(insert::copy_notice()));
+                notice = Some(match notice {
+                    Some(first) => {
+                        Notice::error(format!("{} {}", first.text, insert::copy_notice()))
+                    }
+                    None => Notice::info(insert::copy_notice()),
+                });
             }
             Err(error) => {
                 shared.log.error(
