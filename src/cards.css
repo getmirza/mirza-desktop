@@ -10,3 +10,33 @@
 #subscription-text[hidden] + .plans {
   margin-top: 0;
 }
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setting + .setting {
+  margin-top: 14px;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.choices button {
+  padding: 4px 14px;
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--border);
+}
+
+.choices button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}

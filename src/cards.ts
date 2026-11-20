@@ -1,5 +1,5 @@
 // The cards that need the Mirza service: what is left of the dictation subscription and
-// the packages to buy. It draws what the Rust side reports (event "cards"); every
+// the packages to buy, and the settings of online dictation. It draws what the Rust side reports (event "cards"); every
 // sentence comes from there.
 
 import { invoke } from "@tauri-apps/api/core";
@@ -10,6 +10,13 @@ interface Cards {
   subscription: string | null;
   plans: { sku: string; label: string }[];
   buying: boolean;
+  languages: Choice[];
+}
+
+interface Choice {
+  code: string;
+  title: string;
+  chosen: boolean;
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -27,6 +34,17 @@ function button(className: string, text: string, onClick: () => void): HTMLButto
   return made;
 }
 
+/** The choices of one setting side by side; the chosen one is marked. */
+function drawChoices(id: string, choices: Choice[], command: string): void {
+  element(id).replaceChildren(
+    ...choices.map((choice) => {
+      const made = button("", choice.title, () => void invoke(command, { code: choice.code }));
+      made.setAttribute("aria-pressed", String(choice.chosen));
+      return made;
+    }),
+  );
+}
+
 function render(cards: Cards): void {
   const line = element("subscription-text");
   line.hidden = cards.subscription === null;
@@ -39,6 +57,7 @@ function render(cards: Cards): void {
     }),
   );
   element("buying").hidden = !cards.buying;
+  drawChoices("languages", cards.languages, "set_language");
 }
 
 export async function startCards(): Promise<void> {

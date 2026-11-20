@@ -211,7 +211,12 @@ async fn transcribe(
         }
     };
     let started = Instant::now();
-    let params = SessionParams::dictation(&shared.api_base, &token, session_id);
+    let params = SessionParams::dictation_in(
+        &shared.api_base,
+        &token,
+        session_id,
+        crate::cards::language_hints(app),
+    );
     let link = run_link(params, audio, |event| match event {
         LinkEvent::Session(SessionEvent::Opened) => shared.log.info(
             "dictation_socket_open",

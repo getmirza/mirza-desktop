@@ -98,10 +98,9 @@ fn set_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
                 .to_string(),
         );
     }
-    let saved = Settings {
-        shortcut: wanted.clone(),
-    }
-    .save(&shared.config_dir);
+    let saved = Settings::update(&shared.config_dir, |settings| {
+        settings.shortcut = wanted.clone()
+    });
     shared.log.info(
         "shortcut_changed",
         None,
@@ -164,7 +163,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sign_in_task: Mutex::new(None),
     });
     app.manage(shared.clone());
-    cards::setup(&handle);
+    cards::setup(&handle, &settings);
     shared.log.info(
         "app_start",
         None,
@@ -256,6 +255,7 @@ pub fn run() {
             cards::cards_get,
             cards::cards_refresh,
             cards::buy_plan,
+            cards::set_language,
             open_accessibility_settings,
             set_shortcut,
         ])

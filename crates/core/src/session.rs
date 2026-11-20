@@ -46,10 +46,21 @@ impl SessionParams {
     /// A dictation against `api_base`. `session_id` is sent as `attempt_id`, so the server
     /// charges the dictation once and its records carry the id of the local log.
     pub fn dictation(api_base: &str, token: &str, session_id: &str) -> Self {
+        Self::dictation_in(api_base, token, session_id, &[])
+    }
+
+    /// [`Self::dictation`] with the languages the user speaks (`language_hints`); none
+    /// means Persian and English.
+    pub fn dictation_in(
+        api_base: &str,
+        token: &str,
+        session_id: &str,
+        language_hints: &[&str],
+    ) -> Self {
         Self {
             url: realtime_url(api_base),
             token: token.to_string(),
-            config_json: realtime_config_json(SAMPLE_RATE, &[], Some(session_id)),
+            config_json: realtime_config_json(SAMPLE_RATE, language_hints, Some(session_id)),
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             finish_grace: DEFAULT_FINISH_GRACE,
         }
@@ -462,6 +473,24 @@ mod tests {
         assert_eq!(config["attempt_id"], "id-1");
         assert_eq!(config["purpose"], "dictation");
         assert_eq!(config["sample_rate"], 16000);
+    }
+
+    #[test]
+    fn a_dictation_tells_the_server_the_spoken_language() {
+        use crate::settings::SpokenLanguage;
+        let hints = |language: SpokenLanguage| {
+            let params =
+                SessionParams::dictation_in("http://h/api/ai/v1", "t", "id-1", language.hints());
+            let config: serde_json::Value = serde_json::from_str(&params.config_json).unwrap();
+            assert_eq!(config["attempt_id"], "id-1");
+            config["language_hints"].clone()
+        };
+        assert_eq!(
+            hints(SpokenLanguage::PersianAndEnglish),
+            serde_json::json!(["fa", "en"])
+        );
+        assert_eq!(hints(SpokenLanguage::Persian), serde_json::json!(["fa"]));
+        assert_eq!(hints(SpokenLanguage::English), serde_json::json!(["en"]));
     }
 
     #[test]
