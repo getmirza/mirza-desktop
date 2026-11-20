@@ -11,6 +11,7 @@ pub mod errors;
 pub mod http;
 pub mod insert;
 pub mod log;
+pub mod offline;
 pub mod protocol;
 pub mod secret;
 pub mod session;

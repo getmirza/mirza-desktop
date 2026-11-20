@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isModifierOnly, shortcutFromKeyPress } from "./shortcut";
+import { startOffline } from "./offline";
 
 interface Notice {
   kind: "error" | "info";
@@ -160,3 +161,4 @@ async function start(): Promise<void> {
 }
 
 void start();
+void startOffline();

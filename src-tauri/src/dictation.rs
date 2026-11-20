@@ -52,7 +52,8 @@ pub fn toggle(app: &AppHandle, source: &'static str) {
 fn start(app: &AppHandle, shared: &Arc<Shared>, source: &'static str) {
     let session_id = Uuid::new_v4().to_string();
     let id = Some(session_id.as_str());
-    if !shared.ui().signed_in {
+    // Without a sign-in a dictation can still run on this machine (offline).
+    if !shared.ui().signed_in && !crate::offline::can_dictate(app) {
         shared.log.warn(
             "dictation_refused",
             id,
@@ -195,6 +196,11 @@ async fn transcribe(
     session_id: &str,
     audio: UnboundedReceiver<Vec<u8>>,
 ) -> SessionOutcome {
+    // On this machine when the offline engine is the one to use; else online, below.
+    let audio = match crate::offline::try_transcribe(app, shared, session_id, audio).await {
+        Ok(outcome) => return outcome,
+        Err(audio) => audio,
+    };
     let token = {
         let _one_at_a_time = shared.renewal.lock().await;
         valid_access_token(&shared.http, &shared.auth, &shared.tokens, now_secs()).await

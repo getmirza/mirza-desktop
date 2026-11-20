@@ -76,6 +76,19 @@ jobs:
       - name: Rust tests
         run: cargo test --workspace
 
+      # Downloads two speech models (about 90 MB) from getmirza.ir with the app's own
+      # downloader, once per system and catalog; then decodes two recordings with them.
+      - name: Cache the speech models of the real-model test
+        uses: actions/cache@v4
+        with:
+          path: .test-models
+          key: offline-models-${{ runner.os }}-${{ hashFiles('crates/core/src/offline/catalog.rs') }}
+
+      - name: Offline dictation with the real models
+        env:
+          MIRZA_TEST_MODELS: ${{ github.workspace }}/.test-models
+        run: cargo test -p mirza-desktop-engine --test real_model -- --ignored --nocapture
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 

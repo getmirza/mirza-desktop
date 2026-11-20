@@ -5,6 +5,7 @@ mod dictation;
 pub mod insert;
 mod keychain;
 mod mic;
+mod offline;
 mod sign_in;
 mod state;
 mod tray;
@@ -176,6 +177,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         ],
     );
 
+    offline::setup(&handle)?;
     tray::build(&handle)?;
 
     if let Err(error) = app.global_shortcut().register(settings.shortcut.as_str()) {
@@ -252,6 +254,14 @@ pub fn run() {
             dismiss_notice,
             open_accessibility_settings,
             set_shortcut,
+            offline::offline_get,
+            offline::offline_set_mode,
+            offline::offline_set_language,
+            offline::offline_use,
+            offline::offline_download,
+            offline::offline_stop,
+            offline::offline_delete,
+            offline::offline_delete_all,
         ])
         .build(tauri::generate_context!());
     match app {
