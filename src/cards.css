@@ -28,7 +28,8 @@
 }
 
 .choices button {
-  padding: 4px 14px;
+  padding: 4px 10px;
+  font-size: 0.9rem;
   color: var(--text);
   background: none;
   border: 1px solid var(--border);
