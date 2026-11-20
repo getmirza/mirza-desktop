@@ -135,9 +135,6 @@ Do these on Linux X11, macOS and Windows. Each run leaves a `session_id` in the 
 
 ## Open issues
 
-- **Sign-in client.** The app signs in as `mirza-meeting-extension`, the only Mirza
-  client that may use the device-code grant today. Register a `mirza-desktop` client with
-  that grant at the sign-in server and change `CLIENT_ID` in `crates/core/src/lib.rs`.
 - **`subscription_exhausted`** is not on the production server yet (ai-toolkit PR #136).
   The app handles the message shape of that PR; its Persian sentence is new, because the
   Android keyboard has none yet.

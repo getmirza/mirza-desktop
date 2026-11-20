@@ -23,12 +23,8 @@ pub mod config {
     pub const API_BASE: &str = "https://getmirza.ir/api/ai/v1";
     /// The sign-in server (USSO).
     pub const USSO_BASE: &str = "https://sso.getmirza.ir/api/sso/v1";
-    /// OAuth client with the device-code grant.
-    ///
-    /// Interim: this is the browser extension's client, the only Mirza client that may use
-    /// the device-code grant today. Replace it with a `mirza-desktop` client once that is
-    /// registered at the sign-in server (see README, "Open issues").
-    pub const CLIENT_ID: &str = "mirza-meeting-extension";
+    /// OAuth client with the device-code grant (registered at the sign-in server 2026-11-20).
+    pub const CLIENT_ID: &str = "mirza-desktop";
     pub const SCOPES: &str = "openid profile read write";
     pub const USER_AGENT: &str = concat!("MirzaDesktop/", env!("CARGO_PKG_VERSION"));
 }
