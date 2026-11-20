@@ -1,6 +1,6 @@
 //! The cards of the window that need the Mirza service: what the user has left of the
 //! dictation subscription, the packages to buy, the settings of online dictation, and the
-//! recent writings. The window gets their picture as the event `cards` (and the
+//! recent writings; and the button that opens the folder of the event log. The window gets their picture as the event `cards` (and the
 //! command `cards_get`), apart from the main `state` event.
 
 use std::path::PathBuf;
@@ -388,6 +388,28 @@ pub fn clear_recent(app: AppHandle) {
 #[tauri::command(async)]
 pub fn copy_text(text: String) -> Result<(), String> {
     crate::insert::copy(&text).map_err(|_| "کپی نشد؛ دوباره امتحان کنید.".to_string())
+}
+
+/// «باز کردن پوشهٔ گزارش»: shows the folder of the event log in the system's file manager,
+/// so the user can send the file to support. The log never holds text or audio.
+#[tauri::command]
+pub fn open_log_folder(app: AppHandle) {
+    let shared = shared(&app);
+    let folder = shared
+        .log
+        .path()
+        .and_then(|file| file.parent().map(|folder| folder.to_path_buf()));
+    let opened = folder.is_some_and(|folder| {
+        app.opener()
+            .open_path(folder.to_string_lossy(), None::<&str>)
+            .is_ok()
+    });
+    shared
+        .log
+        .info("log_folder_opened", None, &[("ok", Field::Bool(opened))]);
+    if !opened {
+        notify(&app, Notice::error("پوشهٔ گزارش باز نشد."));
+    }
 }
 
 /// What to tell the user about how the running dictation is paid, or nothing.

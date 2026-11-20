@@ -1,6 +1,7 @@
-// The cards that need the Mirza service: what is left of the dictation subscription and
-// the packages to buy, the settings of online dictation, and the recent writings. It draws what the Rust side reports (event "cards"); every
-// sentence comes from there.
+// The cards that need the Mirza service: what is left of the dictation subscription, the
+// packages to buy, the settings of online dictation, the recent writings, and the button
+// that opens the folder of the event log. It draws what the Rust side reports (event
+// "cards"); every sentence comes from there.
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -102,4 +103,5 @@ export async function startCards(): Promise<void> {
   // Coming back to the window: the hours may have changed (a purchase in the browser).
   window.addEventListener("focus", () => void invoke("cards_refresh"));
   element("clear-recent").addEventListener("click", () => void invoke("clear_recent"));
+  element("open-log-folder").addEventListener("click", () => void invoke("open_log_folder"));
 }

@@ -260,6 +260,7 @@ pub fn run() {
             cards::set_cleanup,
             cards::clear_recent,
             cards::copy_text,
+            cards::open_log_folder,
             open_accessibility_settings,
             set_shortcut,
         ])
