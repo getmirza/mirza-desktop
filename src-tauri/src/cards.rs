@@ -1,5 +1,5 @@
 //! The cards of the window that need the Mirza service: what the user has left of the
-//! dictation subscription. The window gets their picture as the event `cards` (and the
+//! dictation subscription and the packages to buy. The window gets their picture as the event `cards` (and the
 //! command `cards_get`), apart from the main `state` event.
 
 use std::sync::{Mutex, MutexGuard};
@@ -8,15 +8,18 @@ use mirza_desktop_core::api::{Api, ApiError};
 use mirza_desktop_core::auth::{valid_access_token, TokenError};
 use mirza_desktop_core::log::{now_secs, Field};
 use mirza_desktop_core::session::PaidFrom;
-use mirza_desktop_core::subscription::{PaidFromMemory, Subscription};
+use mirza_desktop_core::subscription::{buy_error_fa, PaidFromMemory, Subscription, PLANS};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_opener::OpenerExt;
 
-use crate::state::{shared, Shared};
+use crate::state::{notify, shared, Notice, Shared};
 
 #[derive(Default)]
 struct Known {
     subscription: Option<Subscription>,
+    /// True while a payment page is being opened.
+    buying: bool,
 }
 
 pub struct Cards {
@@ -33,6 +36,14 @@ pub struct Cards {
 pub struct Picture {
     /// The line of the subscription card, or null when there is nothing to show.
     subscription: Option<String>,
+    plans: Vec<PlanButton>,
+    buying: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PlanButton {
+    sku: &'static str,
+    label: String,
 }
 
 impl Cards {
@@ -46,6 +57,14 @@ impl Cards {
         let known = self.known();
         Picture {
             subscription: known.subscription.as_ref().map(Subscription::describe),
+            plans: PLANS
+                .iter()
+                .map(|plan| PlanButton {
+                    sku: plan.sku,
+                    label: format!("خرید {}", plan.label()),
+                })
+                .collect(),
+            buying: known.buying,
         }
     }
 }
@@ -138,6 +157,57 @@ pub fn refresh_soon(app: &AppHandle) {
 pub fn signed_out(app: &AppHandle) {
     *cards(app).known() = Known::default();
     publish(app);
+}
+
+/// Gets the payment page of the package from the shop and opens it in the browser.
+async fn buy(app: &AppHandle, sku: &'static str) -> Result<(), &'static str> {
+    const NOT_OPENED: &str = "صفحهٔ پرداخت اکنون باز نشد. کمی بعد دوباره امتحان کنید.";
+    let shared = shared(app);
+    let token = access_token(&shared).await.map_err(|error| match error {
+        TokenError::SignedOut => "دوباره وارد حساب میرزا شوید.",
+        TokenError::Transient { .. } => NOT_OPENED,
+    })?;
+    let api = Api {
+        http: &shared.http,
+        api_base: &shared.api_base,
+        token: &token,
+    };
+    let link = api.purchase_link(sku).await.map_err(|error| {
+        log_failure(&shared, "purchase_failed", &error);
+        buy_error_fa(&error)
+    })?;
+    // The link is never logged: it lets its holder pay for this purchase.
+    shared
+        .log
+        .info("purchase_page", None, &[("sku", Field::Name(sku))]);
+    app.opener()
+        .open_url(link, None::<&str>)
+        .map_err(|_| "مرورگری برای پرداخت پیدا نشد.")
+}
+
+/// «خرید …»: one of the packages of [`PLANS`].
+#[tauri::command]
+pub fn buy_plan(app: AppHandle, sku: String) {
+    let Some(plan) = PLANS.iter().find(|plan| plan.sku == sku) else {
+        return;
+    };
+    {
+        let cards = cards(&app);
+        let mut known = cards.known();
+        if known.buying {
+            return;
+        }
+        known.buying = true;
+    }
+    publish(&app);
+    tauri::async_runtime::spawn(async move {
+        let result = buy(&app, plan.sku).await;
+        cards(&app).known().buying = false;
+        publish(&app);
+        if let Err(message) = result {
+            notify(&app, Notice::error(message));
+        }
+    });
 }
 
 /// What to tell the user about how the running dictation is paid, or nothing.

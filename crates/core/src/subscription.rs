@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use crate::api::ApiError;
 use crate::session::PaidFrom;
 
 /// The subscription of the signed-in user (`GET /dictation/subscription`): the online
@@ -70,6 +71,55 @@ impl Subscription {
             })
             .unwrap_or_default();
         format!("{left} دیکتهٔ آنلاین باقی مانده{until}{busy}.")
+    }
+}
+
+/// A monthly package of online dictation, bought on the site. The ids are the products
+/// of the shop's catalog and never change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plan {
+    pub sku: &'static str,
+    pub hours: u32,
+    pub price_toman: u32,
+}
+
+pub const PLANS: [Plan; 3] = [
+    Plan {
+        sku: "dictation_1h_monthly",
+        hours: 1,
+        price_toman: 99_000,
+    },
+    Plan {
+        sku: "dictation_5h_monthly",
+        hours: 5,
+        price_toman: 199_000,
+    },
+    Plan {
+        sku: "dictation_10h_monthly",
+        hours: 10,
+        price_toman: 349_000,
+    },
+];
+
+impl Plan {
+    /// «۵ ساعت در ماه، ۱۹۹٬۰۰۰ تومان»
+    pub fn label(&self) -> String {
+        let thousands = self.price_toman / 1000;
+        let rest = self.price_toman % 1000;
+        let price = if thousands > 0 {
+            format!("{thousands}٬{rest:03}")
+        } else {
+            rest.to_string()
+        };
+        persian_digits(&format!("{} ساعت در ماه، {price} تومان", self.hours))
+    }
+}
+
+/// What the user reads when the payment page could not be opened.
+pub fn buy_error_fa(error: &ApiError) -> &'static str {
+    match error.status {
+        Some(401 | 403) => "دوباره وارد حساب میرزا شوید.",
+        _ => "صفحهٔ پرداخت اکنون باز نشد. کمی بعد دوباره امتحان کنید.",
     }
 }
 
@@ -206,6 +256,29 @@ pub fn jalali_date(iso: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_three_packages_and_their_labels() {
+        let labels: Vec<(&str, String)> =
+            PLANS.iter().map(|plan| (plan.sku, plan.label())).collect();
+        assert_eq!(
+            labels,
+            [
+                (
+                    "dictation_1h_monthly",
+                    "۱ ساعت در ماه، ۹۹٬۰۰۰ تومان".to_string()
+                ),
+                (
+                    "dictation_5h_monthly",
+                    "۵ ساعت در ماه، ۱۹۹٬۰۰۰ تومان".to_string()
+                ),
+                (
+                    "dictation_10h_monthly",
+                    "۱۰ ساعت در ماه، ۳۴۹٬۰۰۰ تومان".to_string()
+                ),
+            ]
+        );
+    }
 
     fn paid(billing: &str, seconds_left: Option<u64>, reason: Option<&str>) -> PaidFrom {
         PaidFrom {

@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use serde_json::Value;
+use reqwest::header::CONTENT_TYPE;
+use serde_json::{json, Value};
 
 use crate::auth::server_text;
 use crate::errors::{from_http_status, Failure};
@@ -93,6 +94,48 @@ impl Api<'_> {
                 detail: format!("{name}: {detail}"),
             }),
         }
+    }
+
+    /// The same, with every status outside 200 to 299 as an error.
+    async fn call(
+        &self,
+        name: &str,
+        request: reqwest::RequestBuilder,
+        wait: Duration,
+    ) -> Result<String, ApiError> {
+        let (status, body) = self.send(name, request, wait).await?;
+        if (200..300).contains(&status) {
+            Ok(body)
+        } else {
+            Err(refused(name, status, &body))
+        }
+    }
+
+    /// `https://getmirza.ir` for an API base of `https://getmirza.ir/api/ai/v1`.
+    fn site(&self) -> &str {
+        match self.api_base.find("/api/") {
+            Some(at) => &self.api_base[..at],
+            None => self.api_base.trim_end_matches('/'),
+        }
+    }
+
+    /// The payment page of one dictation package bought on the site
+    /// (`POST /api/shop/v1/keyboard/purchases`). The browser opens it; once paid, the shop
+    /// adds the package's hours. Only an `https` link is accepted.
+    pub async fn purchase_link(&self, sku: &str) -> Result<String, ApiError> {
+        let name = "purchase";
+        let request = self
+            .http
+            .client()
+            .post(format!("{}/api/shop/v1/keyboard/purchases", self.site()))
+            .header(CONTENT_TYPE, "application/json")
+            .body(json!({ "sku": sku }).to_string());
+        let body = self.call(name, request, SHORT_WAIT).await?;
+        serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|json| json.get("redirect_url")?.as_str().map(str::to_string))
+            .filter(|link| link.starts_with("https://"))
+            .ok_or_else(|| ApiError::answer(name, "no payment link"))
     }
 
     /// The dictation subscription: hours left and live dictations. `None` while the

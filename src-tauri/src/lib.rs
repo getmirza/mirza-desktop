@@ -255,6 +255,7 @@ pub fn run() {
             dismiss_notice,
             cards::cards_get,
             cards::cards_refresh,
+            cards::buy_plan,
             open_accessibility_settings,
             set_shortcut,
         ])

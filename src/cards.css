@@ -1,0 +1,12 @@
+/* The cards of src/cards.ts. */
+
+.plans {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+#subscription-text[hidden] + .plans {
+  margin-top: 0;
+}

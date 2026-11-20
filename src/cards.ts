@@ -1,11 +1,15 @@
-// The cards that need the Mirza service: what is left of the dictation subscription.
-// It draws what the Rust side reports (event "cards"); every sentence comes from there.
+// The cards that need the Mirza service: what is left of the dictation subscription and
+// the packages to buy. It draws what the Rust side reports (event "cards"); every
+// sentence comes from there.
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import "./cards.css";
 
 interface Cards {
   subscription: string | null;
+  plans: { sku: string; label: string }[];
+  buying: boolean;
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -14,9 +18,27 @@ function element<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
+function button(className: string, text: string, onClick: () => void): HTMLButtonElement {
+  const made = document.createElement("button");
+  made.type = "button";
+  made.className = className;
+  made.textContent = text;
+  made.addEventListener("click", onClick);
+  return made;
+}
+
 function render(cards: Cards): void {
-  element("subscription-card").hidden = cards.subscription === null;
-  element("subscription-text").textContent = cards.subscription ?? "";
+  const line = element("subscription-text");
+  line.hidden = cards.subscription === null;
+  line.textContent = cards.subscription ?? "";
+  element("plans").replaceChildren(
+    ...cards.plans.map((plan) => {
+      const buy = button("secondary", plan.label, () => void invoke("buy_plan", { sku: plan.sku }));
+      buy.disabled = cards.buying;
+      return buy;
+    }),
+  );
+  element("buying").hidden = !cards.buying;
 }
 
 export async function startCards(): Promise<void> {
