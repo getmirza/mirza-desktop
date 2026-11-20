@@ -1,0 +1,174 @@
+/* The «حالت دیکته» card (src/offline.ts). */
+
+#offline h2 {
+  margin: 0;
+}
+
+#offline h3 {
+  margin: 14px 0 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+#offline > p {
+  margin-top: 6px;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.segmented.wide {
+  display: flex;
+}
+
+.segment {
+  flex: 1;
+  padding: 2px 14px;
+  color: var(--text);
+  background: none;
+  border-radius: 8px;
+}
+
+.segment[aria-pressed="true"] {
+  color: #ffffff;
+  background: var(--accent);
+  font-weight: 600;
+}
+
+.banner.warn {
+  color: var(--warn-text, #7a4b00);
+  background: var(--warn-bg, #fff4d6);
+}
+
+.levels {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.level {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.level + .level {
+  border-top: 1px solid var(--border);
+}
+
+.level.usable {
+  cursor: pointer;
+}
+
+.level.usable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+
+.level[data-state="too_heavy"] {
+  opacity: 0.6;
+}
+
+/* The round mark: filled when this level is on, a ring when it can be turned on. */
+.mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+}
+
+.level[data-state="downloaded"] .mark {
+  border-color: var(--muted);
+}
+
+.level[data-state="active"] .mark {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 45%, transparent 50%);
+}
+
+.level-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.level-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tag {
+  padding: 0 8px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  background: var(--background);
+  border-radius: 999px;
+}
+
+.level[data-state="active"] .tag,
+.level[data-state="downloading"] .tag {
+  color: var(--info-text);
+  background: var(--info-bg);
+}
+
+.level[data-state="partial"] .tag {
+  color: var(--warn-text, #7a4b00);
+  background: var(--warn-bg, #fff4d6);
+}
+
+.level[data-state="too_heavy"] .tag {
+  color: var(--error-text);
+  background: var(--error-bg);
+}
+
+.bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 6px;
+  accent-color: var(--accent);
+}
+
+.level-error {
+  color: var(--error-text);
+}
+
+.level-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.level-actions .secondary {
+  padding: 2px 12px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.delete-all {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  #offline {
+    --warn-text: #ffd98a;
+    --warn-bg: #3a2f14;
+  }
+}

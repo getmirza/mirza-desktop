@@ -1,7 +1,11 @@
-//! A whole online dictation, as the Android keyboard does it: the live link, up to three
+//! A whole dictation, as the Android keyboard does it: the live link, up to three
 //! new links when it breaks while the user speaks (the new link gets the whole recording
 //! again, under the same attempt id), and when the link cannot be kept, the recording
 //! sent as one file once the user stops.
+//!
+//! The engine is chosen for each link (`DictationEngines.open` on Android): a dictation
+//! runs on this machine from its start, or from the moment a new link is due and the
+//! service cannot be reached. What ran on this machine never goes to the service.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -12,6 +16,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use crate::api::ApiError;
 use crate::errors::Failure;
 use crate::log::Field;
+use crate::offline::choice::Engine;
 use crate::protocol::BYTES_PER_SECOND;
 use crate::session::{run_link, LinkEvent, LinkOutcome, SessionEnd, SessionOutcome, SessionParams};
 use crate::transcript::clean_transcript;
@@ -39,6 +44,14 @@ pub enum DictationEvent {
     SendingWholeAudio,
 }
 
+/// What the next link of a dictation runs on. Not `Debug`: it holds the token.
+pub enum NextLink {
+    /// The live service, with these parameters (and a fresh token).
+    Online(SessionParams),
+    /// The speech model on this machine.
+    Offline,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WholeAudio {
     #[default]
@@ -59,6 +72,8 @@ impl WholeAudio {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DictationOutcome {
+    /// The engine of the last link: the one the text comes from.
+    pub engine: Engine,
     /// The text to insert, without the recogniser's marks. On a failure: the words
     /// recognised so far, which are never thrown away.
     pub text: String,
@@ -105,14 +120,21 @@ impl DictationOutcome {
         }
     }
 
-    /// The text is whole, so it is worth tidying up.
+    /// The text is whole, so it is worth tidying up. Not after a dictation on this
+    /// machine: the cleanup is a request to the service (Android: `lastWasOffline`).
     pub fn may_clean_up(&self) -> bool {
-        self.failure.is_none() && !self.text.is_empty()
+        self.engine == Engine::Online && self.failure.is_none() && !self.text.is_empty()
+    }
+
+    /// The dictation went to the service, so it may have used up some of the subscription.
+    pub fn used_service(&self) -> bool {
+        self.engine == Engine::Online
     }
 
     /// The fields of the `dictation_end` log event: sizes and names, never the text.
     pub fn log_fields(&self) -> Vec<(&'static str, Field)> {
         let mut fields = vec![
+            ("engine", Field::Name(self.engine.name())),
             ("end", Field::Name(self.end)),
             ("opened", Field::Bool(self.opened)),
             (
@@ -229,12 +251,15 @@ impl Recorder {
 
 /// Runs one dictation to its end.
 ///
-/// - `link_params`: what a new live link needs (with a fresh token), or why there is none.
+/// - `next_link`: the engine of the next link, with what a live link needs (a fresh
+///   token), or why there is none. Asked again before every new link.
+/// - `offline`: runs the dictation on this machine, from the audio it is given, to its end.
 /// - `audio`: the microphone (PCM s16le 16 kHz mono); closing the channel means the user
 ///   stopped.
 /// - `whole_audio`: turns the whole recording into text, when the live link could not.
-pub async fn run_dictation<P, PF, W, WF>(
-    mut link_params: P,
+pub async fn run_dictation<P, PF, O, OF, W, WF>(
+    mut next_link: P,
+    mut offline: O,
     mut audio: UnboundedReceiver<Vec<u8>>,
     whole_audio: W,
     reconnect_delay: Duration,
@@ -242,7 +267,9 @@ pub async fn run_dictation<P, PF, W, WF>(
 ) -> DictationOutcome
 where
     P: FnMut() -> PF,
-    PF: Future<Output = Result<SessionParams, (Failure, String)>>,
+    PF: Future<Output = Result<NextLink, (Failure, String)>>,
+    O: FnMut(UnboundedReceiver<Vec<u8>>) -> OF,
+    OF: Future<Output = SessionOutcome>,
     W: FnOnce(Vec<u8>) -> WF,
     WF: Future<Output = Result<String, ApiError>>,
 {
@@ -262,13 +289,18 @@ where
 
     let fall_back = loop {
         outcome.failure = None;
-        let link: LinkOutcome = match link_params().await {
+        outcome.engine = Engine::Online;
+        let link: LinkOutcome = match next_link().await {
             Err((failure, detail)) => SessionOutcome::not_started(failure, detail).into(),
-            Ok(params) => {
+            Ok(NextLink::Online(params)) => {
                 run_link(params, recorder.new_link(), |event| {
                     on_event(DictationEvent::Link(event))
                 })
                 .await
+            }
+            Ok(NextLink::Offline) => {
+                outcome.engine = Engine::Offline;
+                offline(recorder.new_link()).await.into()
             }
         };
         let session = link.session;
@@ -281,6 +313,14 @@ where
         outcome.end = session.end.name();
         outcome.detail = session.detail;
         let spoke = recorder.bytes() >= MIN_SPEECH_BYTES;
+        if outcome.engine == Engine::Offline {
+            // What this machine heard is the result: nothing is tried again, and the
+            // recording is never sent to the service.
+            if let SessionEnd::Failed(failure) = session.end {
+                outcome.failure = Some(failure);
+            }
+            break false;
+        }
 
         match session.end {
             SessionEnd::Finished => {

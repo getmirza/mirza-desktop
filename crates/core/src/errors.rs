@@ -29,6 +29,8 @@ pub enum Failure {
     TooMany,
     NoMicrophone,
     NoSpeech,
+    /// The speech model on this machine did not load or failed while decoding.
+    OfflineEngine,
     Unknown,
 }
 
@@ -48,6 +50,7 @@ impl Failure {
             Failure::TooMany => "too_many",
             Failure::NoMicrophone => "no_microphone",
             Failure::NoSpeech => "no_speech",
+            Failure::OfflineEngine => "offline_engine",
             Failure::Unknown => "unknown",
         }
     }
@@ -88,6 +91,10 @@ impl Failure {
             // Android: DictationController
             Failure::NoMicrophone => "میکروفون در دسترس نیست",
             Failure::NoSpeech => "صدایی شنیده نشد",
+            // New on desktop.
+            Failure::OfflineEngine => {
+                "دیکتهٔ آفلاین روی این دستگاه کار نکرد؛ دوباره امتحان کنید، یا در تنظیمات «آنلاین» را انتخاب کنید."
+            }
             // Android: UserErrors.UNKNOWN, without the report page.
             Failure::Unknown => "کار انجام نشد؛ دوباره امتحان کنید.",
         }

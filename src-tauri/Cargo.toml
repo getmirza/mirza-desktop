@@ -20,12 +20,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 mirza-desktop-core = { path = "../crates/core" }
+mirza-desktop-engine = { path = "../crates/engine" }
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 cpal = "0.15"
 enigo = { version = "0.6", default-features = false, features = ["x11rb"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sysinfo = { version = "0.36", default-features = false, features = ["system"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"

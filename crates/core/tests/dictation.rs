@@ -1,20 +1,26 @@
 //! A whole online dictation against a local live-socket server whose links break as the
 //! test says, and a local HTTP server for the one-file send: the reconnects with the
 //! recording sent again, the fallback to one file, and the refusals that are never retried.
+//! And the dictations that run on this machine, from the start or from a broken link on:
+//! nothing of them goes to either server.
 
 mod support;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use mirza_desktop_core::api::{Api, ApiError, BatchTiming};
 use mirza_desktop_core::dictation::{
-    run_dictation, DictationEvent, DictationOutcome, WholeAudio, MAX_RECONNECTS, REPLAY_LIMIT_BYTES,
+    run_dictation, DictationEvent, DictationOutcome, NextLink, WholeAudio, MAX_RECONNECTS,
+    REPLAY_LIMIT_BYTES,
 };
 use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::log::EventLog;
+use mirza_desktop_core::offline::choice::Engine;
+use mirza_desktop_core::offline::session::{run_phrase_session, AudioSource, PhraseModel};
+use mirza_desktop_core::recent;
 use mirza_desktop_core::session::{LinkEvent, SessionEvent, SessionParams};
 use serde_json::{json, Value};
 use support::{reply, Asked, FakeServer, Reply};
@@ -179,6 +185,10 @@ struct Scene {
     more: usize,
     stop: Stop,
     signed_in: bool,
+    /// The engine choice is "offline" from this link on (the first link is 0).
+    offline_from: usize,
+    /// What the speech model on this machine makes of a phrase.
+    model: Result<&'static str, &'static str>,
 }
 
 struct Run {
@@ -188,6 +198,34 @@ struct Run {
     asked: Vec<Asked>,
     /// Everything the microphone gave.
     spoken: Vec<u8>,
+    /// The audio the speech model on this machine was given.
+    heard_here: Vec<u8>,
+}
+
+/// A speech model on this machine that makes the same of every phrase.
+struct OnePhrase(Result<&'static str, &'static str>);
+
+impl PhraseModel for OnePhrase {
+    fn decode(&self, _samples: &[f32]) -> Result<String, String> {
+        self.0.map(str::to_string).map_err(str::to_string)
+    }
+}
+
+/// The audio of an offline session, kept as it is handed out.
+struct Listening {
+    audio: mpsc::UnboundedReceiver<Vec<u8>>,
+    heard: Arc<Mutex<Vec<u8>>>,
+}
+
+impl AudioSource for Listening {
+    fn next_block(&mut self) -> Option<Vec<u8>> {
+        let block = self.audio.next_block()?;
+        self.heard.lock().unwrap().extend_from_slice(&block);
+        Some(block)
+    }
+    fn waiting(&self) -> bool {
+        self.audio.waiting()
+    }
 }
 
 fn block(n: usize) -> Vec<u8> {
@@ -258,13 +296,39 @@ async fn dictate(scene: Scene) -> Run {
         SessionParams::dictation(&format!("http://{address}/api/ai/v1"), "tok-1", "session-1");
     params.finish_grace = Duration::from_millis(300);
     let signed_in = scene.signed_in;
-    let link_params = move || {
+    let offline_from = scene.offline_from;
+    let mut asked_for_links = 0;
+    let next_link = move || {
         let params = params.clone();
+        let offline = asked_for_links >= offline_from;
+        asked_for_links += 1;
         async move {
-            if signed_in {
-                Ok(params)
+            if offline {
+                Ok(NextLink::Offline)
+            } else if signed_in {
+                Ok(NextLink::Online(params))
             } else {
                 Err((Failure::SignedOut, "no token".to_string()))
+            }
+        }
+    };
+    let heard_here = Arc::new(Mutex::new(Vec::new()));
+    // The real offline session, on a blocking thread as in the app, with a model that
+    // needs no files.
+    let offline = {
+        let heard = heard_here.clone();
+        let model = scene.model;
+        move |audio| {
+            let audio = Listening {
+                audio,
+                heard: heard.clone(),
+            };
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    run_phrase_session(&OnePhrase(model), audio, Instant::now, |_| {})
+                })
+                .await
+                .unwrap()
             }
         }
     };
@@ -289,7 +353,8 @@ async fn dictate(scene: Scene) -> Run {
     }
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let dictation = tokio::spawn(run_dictation(
-        link_params,
+        next_link,
+        offline,
         audio_rx,
         whole_audio,
         Duration::from_millis(10),
@@ -316,6 +381,7 @@ async fn dictate(scene: Scene) -> Run {
                 links,
                 asked: http.asked(),
                 spoken,
+                heard_here: heard_here.lock().unwrap().clone(),
             };
         }
         Stop::Soon => tokio::time::sleep(Duration::from_millis(150)).await,
@@ -343,12 +409,14 @@ async fn dictate(scene: Scene) -> Run {
         events.push(event);
     }
     let links = seen.lock().unwrap().clone();
+    let heard_here = heard_here.lock().unwrap().clone();
     Run {
         outcome,
         events,
         links,
         asked: http.asked(),
         spoken,
+        heard_here,
     }
 }
 
@@ -372,6 +440,19 @@ fn scene(links: Vec<Link>) -> Scene {
         more: 0,
         stop: Stop::Soon,
         signed_in: true,
+        offline_from: usize::MAX,
+        model: Ok(""),
+    }
+}
+
+/// A dictation whose engine choice is "offline" from its start.
+fn offline_scene(model: Result<&'static str, &'static str>) -> Scene {
+    Scene {
+        offline_from: 0,
+        model,
+        // Both servers would answer: a request to either is seen, not hidden by a failure.
+        http: file_becomes_text("متن سرور"),
+        ..scene(vec![Link::Transcribes])
     }
 }
 
@@ -710,6 +791,127 @@ async fn the_log_of_a_recovered_dictation_never_holds_the_text() {
     assert_eq!(event["text_chars"], 24);
     assert_eq!(event["end"], "failed");
     assert!(event.get("failure").is_none());
+}
+
+// Where offline and online meet.
+
+#[tokio::test]
+async fn a_dictation_on_this_machine_asks_the_service_for_nothing() {
+    let run = dictate(offline_scene(Ok("سلام دنیا"))).await;
+
+    assert_eq!(run.outcome.engine, Engine::Offline);
+    assert_eq!(run.outcome.text, "سلام دنیا");
+    assert_eq!(run.outcome.failure, None);
+    assert_eq!(run.outcome.end, "finished");
+    assert_eq!(run.outcome.notice(), None);
+    assert_eq!(run.heard_here, run.spoken);
+    // No live link, no one-file send; and the text is whole, but it is not tidied up
+    // and the subscription is not read again: both are requests to the service.
+    assert!(run.links.is_empty());
+    assert!(run.asked.is_empty());
+    assert_eq!(run.outcome.whole_audio, WholeAudio::NotUsed);
+    assert_eq!(run.outcome.task_uid, None);
+    assert_eq!(run.outcome.billing, None);
+    assert!(!run.outcome.may_clean_up());
+    assert!(!run.outcome.used_service());
+    assert!(!run
+        .events
+        .iter()
+        .any(|event| matches!(event, DictationEvent::Link(LinkEvent::Paid(_)))));
+}
+
+#[tokio::test]
+async fn an_online_dictation_is_tidied_up_and_counts_against_the_subscription() {
+    let run = dictate(scene(vec![Link::Transcribes])).await;
+
+    assert_eq!(run.outcome.engine, Engine::Online);
+    assert!(run.outcome.may_clean_up());
+    assert!(run.outcome.used_service());
+    assert!(run.heard_here.is_empty());
+    assert!(run
+        .events
+        .iter()
+        .any(|event| matches!(event, DictationEvent::Link(LinkEvent::Paid(_)))));
+}
+
+#[tokio::test]
+async fn what_was_said_offline_is_kept_among_the_recent_writings() {
+    let dir = tempfile::tempdir().unwrap();
+    let online = dictate(scene(vec![Link::Transcribes])).await;
+    recent::add(dir.path(), &online.outcome.text).unwrap();
+    let offline = dictate(offline_scene(Ok("سلام دنیا"))).await;
+    recent::add(dir.path(), &offline.outcome.text).unwrap();
+
+    // Newest first; only the texts, nothing about where they were made.
+    assert_eq!(
+        recent::load(dir.path()),
+        ["سلام دنیا", "فردا ساعت ده جلسه داریم."]
+    );
+}
+
+#[tokio::test]
+async fn a_model_that_fails_is_not_tried_again_and_nothing_is_sent() {
+    let run = dictate(offline_scene(Err("the model broke"))).await;
+
+    assert_eq!(run.outcome.engine, Engine::Offline);
+    assert_eq!(run.outcome.failure, Some(Failure::OfflineEngine));
+    assert_eq!(run.outcome.text, "");
+    assert_eq!(run.outcome.reconnects, 0);
+    assert_eq!(run.outcome.whole_audio, WholeAudio::NotUsed);
+    assert!(run.links.is_empty());
+    assert!(run.asked.is_empty());
+    assert!(!run.outcome.may_clean_up());
+    assert_eq!(
+        run.outcome.notice().as_deref(),
+        Some("دیکته انجام نشد. دیکتهٔ آفلاین روی این دستگاه کار نکرد؛ دوباره امتحان کنید، یا در تنظیمات «آنلاین» را انتخاب کنید.")
+    );
+}
+
+#[tokio::test]
+async fn a_link_that_breaks_when_the_network_is_gone_goes_on_on_this_machine() {
+    // Android: `DictationEngines.open` picks the engine again for every new link.
+    let run = dictate(Scene {
+        offline_from: 1,
+        model: Ok("سلام دنیا"),
+        http: file_becomes_text("متن سرور"),
+        more: 30,
+        stop: Stop::When(|events| events.contains(&DictationEvent::Reconnecting(1))),
+        ..scene(vec![Link::Drops(Some("فردا ")), Link::Transcribes])
+    })
+    .await;
+
+    assert_eq!(run.outcome.engine, Engine::Offline);
+    assert_eq!(run.outcome.text, "سلام دنیا");
+    assert_eq!(run.outcome.failure, None);
+    assert_eq!(run.outcome.reconnects, 1);
+    // The model heard the recording from its start, with what was said after the break.
+    assert_eq!(run.spoken.len(), 90 * 320);
+    assert_eq!(run.heard_here, run.spoken);
+    // One live link, the broken one; after it the service is asked for nothing.
+    assert_eq!(run.links.len(), 1);
+    assert!(run.asked.is_empty());
+    assert_eq!(run.outcome.whole_audio, WholeAudio::NotUsed);
+    assert!(!run.outcome.may_clean_up());
+    assert!(!run.outcome.used_service());
+}
+
+#[tokio::test]
+async fn the_end_of_a_dictation_is_logged_with_its_engine() {
+    let run = dictate(offline_scene(Ok("سلام دنیا"))).await;
+    let dir = tempfile::tempdir().unwrap();
+    let log = EventLog::open(dir.path());
+    log.info(
+        "dictation_end",
+        Some("session-1"),
+        &run.outcome.log_fields(),
+    );
+
+    let raw = std::fs::read_to_string(log.path().unwrap()).unwrap();
+    assert!(!raw.contains("سلام"), "the log holds the text: {raw}");
+    let event: Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
+    assert_eq!(event["engine"], "offline");
+    assert_eq!(event["end"], "finished");
+    assert_eq!(event["text_chars"], 9);
 }
 
 // The one-file send by itself.

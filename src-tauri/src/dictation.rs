@@ -1,5 +1,6 @@
 //! One dictation: the shortcut turns the microphone on, the audio goes to the live
-//! socket, the shortcut again stops it, and the text is put into the focused app.
+//! socket or to the speech model on this machine, the shortcut again stops it, and the
+//! text is put into the focused app.
 //!
 //! Every log event of one dictation carries its session id. The same id goes to the
 //! server as `attempt_id`, so a dictation can be followed on both sides.
@@ -10,11 +11,12 @@ use std::time::{Duration, Instant};
 use mirza_desktop_core::api::{Api, BatchTiming};
 use mirza_desktop_core::auth::{TokenError, TokenStore};
 use mirza_desktop_core::dictation::{
-    run_dictation, DictationEvent, DictationOutcome, RECONNECT_DELAY,
+    run_dictation, DictationEvent, DictationOutcome, NextLink, RECONNECT_DELAY,
 };
 use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::insert::InsertOutcome;
 use mirza_desktop_core::log::Field;
+use mirza_desktop_core::offline::choice::Engine;
 use mirza_desktop_core::session::{LinkEvent, SessionEvent, SessionParams};
 use tauri::AppHandle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -56,7 +58,8 @@ pub fn toggle(app: &AppHandle, source: &'static str) {
 fn start(app: &AppHandle, shared: &Arc<Shared>, source: &'static str) {
     let session_id = Uuid::new_v4().to_string();
     let id = Some(session_id.as_str());
-    if !shared.ui().signed_in {
+    // Without a sign-in a dictation can still run on this machine (offline).
+    if !shared.ui().signed_in && !crate::offline::can_dictate(app) {
         shared.log.warn(
             "dictation_refused",
             id,
@@ -199,8 +202,9 @@ fn stop(app: &AppHandle, shared: &Arc<Shared>, source: &'static str) {
     );
 }
 
-/// Runs the dictation to its end: the live link with a valid token, a new link when it
-/// breaks while the user speaks, and the whole recording as one file when no link holds.
+/// Runs the dictation to its end. On this machine when the offline engine is the one to
+/// use. Else the live link with a valid token, a new link when it breaks while the user
+/// speaks, and the whole recording as one file when no link holds.
 async fn transcribe(
     app: &AppHandle,
     shared: &Arc<Shared>,
@@ -208,20 +212,26 @@ async fn transcribe(
     audio: UnboundedReceiver<Vec<u8>>,
 ) -> DictationOutcome {
     let started = Instant::now();
-    let link_params = || async {
+    let next_link = || async {
+        // Picked again for every new link: with the network gone and a model on this
+        // machine, the dictation goes on here.
+        if crate::offline::choose(app, shared, session_id).await == Engine::Offline {
+            return Ok(NextLink::Offline);
+        }
         let token = crate::cards::access_token(shared)
             .await
             .map_err(|error| match error {
                 TokenError::SignedOut => (Failure::SignedOut, "token renewal refused".to_string()),
                 TokenError::Transient { failure, detail } => (failure, detail),
             })?;
-        Ok(SessionParams::dictation_in(
+        Ok(NextLink::Online(SessionParams::dictation_in(
             &shared.api_base,
             &token,
             session_id,
             crate::cards::language_hints(app),
-        ))
+        )))
     };
+    let offline = |audio| crate::offline::transcribe(app, shared, session_id, audio);
     let whole_audio = |pcm: Vec<u8>| async move {
         let token = crate::cards::access_token(shared).await?;
         let api = Api {
@@ -289,7 +299,15 @@ async fn transcribe(
             }
         }
     };
-    run_dictation(link_params, audio, whole_audio, RECONNECT_DELAY, on_event).await
+    run_dictation(
+        next_link,
+        offline,
+        audio,
+        whole_audio,
+        RECONNECT_DELAY,
+        on_event,
+    )
+    .await
 }
 
 /// Inserts the text and tells the user what happened. Runs on a blocking thread.
@@ -322,6 +340,7 @@ fn finish(
         None => shared.log.info("dictation_end", id, &fields),
     }
 
+    let used_service = outcome.used_service();
     let failure = outcome.failure;
     if failure == Some(Failure::SignedOut) {
         let _ = shared.tokens.clear();
@@ -395,6 +414,9 @@ fn finish(
         }
         None => publish(app),
     }
-    // The dictation used up some of the subscription.
-    crate::cards::refresh_soon(app);
+    // The dictation used up some of the subscription. One on this machine did not, and
+    // asks the service for nothing.
+    if used_service {
+        crate::cards::refresh_soon(app);
+    }
 }
