@@ -37,6 +37,8 @@ pub struct Reply {
     pub body: String,
     /// How long the server waits before it answers.
     pub delay: Duration,
+    /// The server hangs up without an answer.
+    pub hang_up: bool,
 }
 
 pub fn reply(status: u16, body: &str) -> Reply {
@@ -44,6 +46,7 @@ pub fn reply(status: u16, body: &str) -> Reply {
         status,
         body: body.to_string(),
         delay: Duration::ZERO,
+        hang_up: false,
     }
 }
 
@@ -139,6 +142,9 @@ async fn serve(
     let reply = answer(&request);
     asked.lock().unwrap().push(request);
     tokio::time::sleep(reply.delay).await;
+    if reply.hang_up {
+        return;
+    }
     let head = format!(
         "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         reply.status,

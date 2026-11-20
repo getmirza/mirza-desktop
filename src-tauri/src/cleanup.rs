@@ -5,10 +5,9 @@
 use std::time::Instant;
 
 use mirza_desktop_core::api::{cleanup_failed_fa, Api, ApiError, CLEANUP_WAIT};
-use mirza_desktop_core::auth::TokenError;
-use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::log::Field;
 use mirza_desktop_core::settings::CleanupMode;
+use mirza_desktop_core::transcript::clean_transcript;
 use tauri::AppHandle;
 
 use crate::state::Shared;
@@ -19,18 +18,7 @@ async fn cleaned(
     mode: CleanupMode,
     task_uid: Option<&str>,
 ) -> Result<String, ApiError> {
-    let token = crate::cards::access_token(shared).await.map_err(|error| {
-        let (failure, detail) = match error {
-            TokenError::SignedOut => (Failure::SignedOut, "token renewal refused".to_string()),
-            TokenError::Transient { failure, detail } => (failure, detail),
-        };
-        ApiError {
-            failure,
-            status: None,
-            message_fa: None,
-            detail: format!("cleanup token: {detail}"),
-        }
-    })?;
+    let token = crate::cards::access_token(shared).await?;
     let api = Api {
         http: &shared.http,
         api_base: &shared.api_base,
@@ -63,6 +51,10 @@ pub async fn run(
     ];
     match result {
         Ok(clean) => {
+            // The service may leave a mark of the recogniser in; never an empty text.
+            let clean = Some(clean_transcript(&clean))
+                .filter(|clean| !clean.is_empty())
+                .unwrap_or(clean);
             fields.push(("clean_chars", Field::Int(clean.chars().count() as i64)));
             shared
                 .log

@@ -7,13 +7,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mirza_desktop_core::auth::{valid_access_token, TokenError, TokenStore};
+use mirza_desktop_core::api::{Api, BatchTiming};
+use mirza_desktop_core::auth::{TokenError, TokenStore};
+use mirza_desktop_core::dictation::{
+    run_dictation, DictationEvent, DictationOutcome, RECONNECT_DELAY,
+};
 use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::insert::InsertOutcome;
-use mirza_desktop_core::log::{now_secs, Field};
-use mirza_desktop_core::session::{
-    run_link, LinkEvent, LinkOutcome, SessionEvent, SessionOutcome, SessionParams,
-};
+use mirza_desktop_core::log::Field;
+use mirza_desktop_core::session::{LinkEvent, SessionEvent, SessionParams};
 use tauri::AppHandle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
@@ -137,11 +139,11 @@ fn start(app: &AppHandle, shared: &Arc<Shared>, source: &'static str) {
     let task = (app.clone(), shared.clone(), session_id.clone());
     tauri::async_runtime::spawn(async move {
         let (app, shared, session_id) = task;
-        let link = transcribe(&app, &shared, &session_id, audio_rx).await;
-        let mut outcome = link.session;
-        let cleanup_failed = if outcome.failure().is_none() {
-            let task_uid = link.task_uid.as_deref();
-            crate::cleanup::run(&app, &shared, &session_id, &mut outcome.text, task_uid).await
+        let mut outcome = transcribe(&app, &shared, &session_id, audio_rx).await;
+        let cleanup_failed = if outcome.may_clean_up() {
+            let task_uid = outcome.task_uid.clone();
+            let text = &mut outcome.text;
+            crate::cleanup::run(&app, &shared, &session_id, text, task_uid.as_deref()).await
         } else {
             None
         };
@@ -197,36 +199,43 @@ fn stop(app: &AppHandle, shared: &Arc<Shared>, source: &'static str) {
     );
 }
 
-/// Gets a valid token and runs the live session to its end.
+/// Runs the dictation to its end: the live link with a valid token, a new link when it
+/// breaks while the user speaks, and the whole recording as one file when no link holds.
 async fn transcribe(
     app: &AppHandle,
     shared: &Arc<Shared>,
     session_id: &str,
     audio: UnboundedReceiver<Vec<u8>>,
-) -> LinkOutcome {
-    let token = {
-        let _one_at_a_time = shared.renewal.lock().await;
-        valid_access_token(&shared.http, &shared.auth, &shared.tokens, now_secs()).await
-    };
-    let token = match token {
-        Ok(token) => token,
-        Err(TokenError::SignedOut) => {
-            return SessionOutcome::not_started(Failure::SignedOut, "token renewal refused".into())
-                .into()
-        }
-        Err(TokenError::Transient { failure, detail }) => {
-            return SessionOutcome::not_started(failure, detail).into()
-        }
-    };
+) -> DictationOutcome {
     let started = Instant::now();
-    let params = SessionParams::dictation_in(
-        &shared.api_base,
-        &token,
-        session_id,
-        crate::cards::language_hints(app),
-    );
-    run_link(params, audio, |event| match event {
-        LinkEvent::Session(SessionEvent::Opened) => shared.log.info(
+    let link_params = || async {
+        let token = crate::cards::access_token(shared)
+            .await
+            .map_err(|error| match error {
+                TokenError::SignedOut => (Failure::SignedOut, "token renewal refused".to_string()),
+                TokenError::Transient { failure, detail } => (failure, detail),
+            })?;
+        Ok(SessionParams::dictation_in(
+            &shared.api_base,
+            &token,
+            session_id,
+            crate::cards::language_hints(app),
+        ))
+    };
+    let whole_audio = |pcm: Vec<u8>| async move {
+        let token = crate::cards::access_token(shared).await?;
+        let api = Api {
+            http: &shared.http,
+            api_base: &shared.api_base,
+            token: &token,
+        };
+        api.transcribe_whole_audio(&pcm, session_id, BatchTiming::default())
+            .await
+    };
+    // The user is told once that the live link is gone.
+    let mut told = false;
+    let on_event = |event| match event {
+        DictationEvent::Link(LinkEvent::Session(SessionEvent::Opened)) => shared.log.info(
             "dictation_socket_open",
             Some(session_id),
             &[(
@@ -234,18 +243,53 @@ async fn transcribe(
                 Field::Int(started.elapsed().as_millis() as i64),
             )],
         ),
-        LinkEvent::Session(SessionEvent::Live(text)) => {
+        DictationEvent::Link(LinkEvent::Session(SessionEvent::Live(text))) => {
             shared.ui().live_text = text;
             publish(app);
         }
         // Where this dictation is paid from, when that is news to the user.
-        LinkEvent::Paid(paid) => {
+        DictationEvent::Link(LinkEvent::Paid(paid)) => {
             if let Some(text) = crate::cards::paid_from_notice(app, &paid) {
                 notify(app, Notice::info(text));
             }
         }
-    })
-    .await
+        DictationEvent::Reconnecting(attempt) => {
+            shared.log.warn(
+                "dictation_reconnect",
+                Some(session_id),
+                &[("try", Field::Int(i64::from(attempt)))],
+            );
+            // The new link hears the recording from its start: its text starts over.
+            shared.ui().live_text.clear();
+            publish(app);
+        }
+        DictationEvent::RecordingWithoutLink => {
+            shared
+                .log
+                .warn("dictation_without_link", Some(session_id), &[]);
+            told = true;
+            notify(
+                app,
+                Notice::info(
+                    "ارتباط قطع شد؛ ضبط ادامه دارد. وقتی دیکته را تمام کنید، همهٔ صدا یک‌جا فرستاده می‌شود.",
+                ),
+            );
+        }
+        DictationEvent::SendingWholeAudio => {
+            shared
+                .log
+                .info("dictation_whole_audio", Some(session_id), &[]);
+            if !told {
+                notify(
+                    app,
+                    Notice::info(
+                        "ارتباط کند بود؛ همهٔ صدا یک‌جا فرستاده می‌شود و متن کمی دیرتر می‌رسد.",
+                    ),
+                );
+            }
+        }
+    };
+    run_dictation(link_params, audio, whole_audio, RECONNECT_DELAY, on_event).await
 }
 
 /// Inserts the text and tells the user what happened. Runs on a blocking thread.
@@ -254,7 +298,7 @@ fn finish(
     app: &AppHandle,
     shared: &Arc<Shared>,
     session_id: &str,
-    outcome: SessionOutcome,
+    outcome: DictationOutcome,
     cleanup_failed: Option<String>,
 ) {
     let id = Some(session_id);
@@ -273,12 +317,12 @@ fn finish(
     drop(active);
 
     let fields = outcome.log_fields();
-    match outcome.failure() {
+    match outcome.failure {
         Some(_) => shared.log.error("dictation_end", id, &fields),
         None => shared.log.info("dictation_end", id, &fields),
     }
 
-    let failure = outcome.failure();
+    let failure = outcome.failure;
     if failure == Some(Failure::SignedOut) {
         let _ = shared.tokens.clear();
         let mut ui = shared.ui();
@@ -288,11 +332,10 @@ fn finish(
         crate::cards::signed_out(app);
     }
 
-    let mut notice = cleanup_failed.map(Notice::error);
-    if outcome.text.is_empty() {
-        let failure = failure.unwrap_or(Failure::NoSpeech);
-        notice = Some(Notice::error(failure.dictation_message()));
-    } else {
+    // What the user is told: about the dictation, a cleanup that failed, and the insert.
+    let mut said: Vec<String> = outcome.notice().into_iter().chain(cleanup_failed).collect();
+    let mut is_error = !said.is_empty();
+    if !outcome.text.is_empty() {
         match insert::insert(app, &outcome.text) {
             Ok(InsertOutcome::Pasted { clipboard_restored }) => shared.log.info(
                 "dictation_inserted",
@@ -311,12 +354,7 @@ fn finish(
                         ("paste_failed", Field::Bool(paste_failed)),
                     ],
                 );
-                notice = Some(match notice {
-                    Some(first) => {
-                        Notice::error(format!("{} {}", first.text, insert::copy_notice()))
-                    }
-                    None => Notice::info(insert::copy_notice()),
-                });
+                said.push(insert::copy_notice().to_string());
             }
             Err(error) => {
                 shared.log.error(
@@ -324,18 +362,23 @@ fn finish(
                     id,
                     &[("detail", Field::Detail(error.0))],
                 );
-                notice = Some(Notice::error(
-                    "متن آماده است ولی در حافظهٔ موقت جا نگرفت؛ آن را از پنجرهٔ برنامه بردارید.",
-                ));
+                is_error = true;
+                said.push(
+                    "متن آماده است ولی در حافظهٔ موقت جا نگرفت؛ آن را از پنجرهٔ برنامه بردارید."
+                        .to_string(),
+                );
             }
         }
         crate::cards::remember(app, &outcome.text);
-        // Text was inserted, but the account needs the user: say so too.
-        if let Some(failure) = failure.filter(|failure| failure.needs_user_action()) {
-            let also = notice.map(|n| format!(" {}", n.text)).unwrap_or_default();
-            notice = Some(Notice::error(format!("{}{also}", failure.why_fa())));
-        }
     }
+    let notice = (!said.is_empty()).then(|| {
+        let text = said.join(" ");
+        if is_error {
+            Notice::error(text)
+        } else {
+            Notice::info(text)
+        }
+    });
 
     {
         let mut ui = shared.ui();

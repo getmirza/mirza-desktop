@@ -8,6 +8,7 @@
 pub mod api;
 pub mod audio;
 pub mod auth;
+pub mod dictation;
 pub mod errors;
 pub mod http;
 pub mod insert;
