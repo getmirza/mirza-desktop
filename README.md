@@ -5,13 +5,16 @@ cursor is. One app for Windows, macOS and Linux, built with Tauri 2 (a Rust core
 small web window). It uses the same live-dictation service and the same Mirza account
 as the Android keyboard, and shares no code with it.
 
-This is step D1 of the desktop plan (`docs/DESKTOP_IOS_DICTATION_PLAN_2026-11.md` in the
-Mirza hub): the first version, online dictation only.
+This is steps D1 and D3 of the desktop plan (`docs/DESKTOP_IOS_DICTATION_PLAN_2026-11.md`
+in the Mirza hub): online dictation with what the Android keyboard has around it (the
+subscription, buying, the language and cleanup settings, recent writings, recovery from
+a broken connection).
 
-**Status: no dictation has been spoken into it yet.** It was built and tested on a
-server with no screen and no microphone. Everything that needs neither is covered by
-automated tests, and the Linux build was tried on a virtual X11 desktop. The rest is
-the checklist in [Test on a real machine](#test-on-a-real-machine).
+**Status: no dictation has been spoken into it yet, and no request of D3 has been made
+with a real account.** It was built and tested on a server with no screen and no
+microphone. Everything that needs neither is covered by automated tests against local
+servers that speak the service's protocol, and the Linux build was tried on a virtual
+X11 desktop. The rest is the checklist in [Test on a real machine](#test-on-a-real-machine).
 
 ## What works
 
@@ -26,9 +29,20 @@ the checklist in [Test on a real machine](#test-on-a-real-machine).
 | Persian messages for no network, no credit, subscription used up, sign-in expired | Tested. |
 | Local event log, one session id per dictation, never the text or the audio | Tested. |
 | Tray icon with a menu; closing the window keeps the app in the tray | Built. Needs a real desktop. |
+| Subscription card: hours and minutes left and the Jalali end date, read again when the window comes to the front and after each dictation | Request and sentences tested with a local server. Not yet read from a real account. |
+| Notice of where a dictation is paid from (subscription or coins), with the Android keyboard's rules and sentences; a system notification when the window is not in front | Rules tested. The notification needs a real desktop. |
+| Buying a package on the site: three buttons, the shop's payment page opens in the browser (only an `https` link) | Request tested with a local server. No real purchase was made. |
+| Spoken language: Persian and English, only Persian, only English (`language_hints`) | Tested. |
+| Text cleanup after a dictation: off, fast, precise; the raw text is inserted when it fails or takes more than 8 s | Tested with a local server. Not yet with the real service. |
+| «نوشته‌های اخیر»: the last 10 dictations kept on this machine with «پاک کردن», the account's last 30 from the server, a copy button on every row | Storage and request tested. The copy button needs a real desktop. |
+| Recovery of a broken connection: up to 3 new links that get the whole recording again, else the recording as one WAV file after the user stops | Tested end to end against local servers whose links break. Not yet on a real bad connection. |
+| «باز کردن پوشهٔ گزارش» in the settings | Built. Needs a real desktop. |
 
-Not in this step: offline dictation (D2), hours left and buying (D3), signing,
-auto-update and the download page (D4), cleanup, history, start on login.
+Every route D3 uses was asked once on production with a token that is not one: all
+answered (401 or 422), none with 404.
+
+Not in these steps: offline dictation (D2), signing, auto-update and the download page
+(D4), start on login.
 
 ## Run it
 
@@ -59,6 +73,9 @@ artifacts.
 2. Confirm the code shown in the app. The app signs in by itself.
 3. Put the cursor in any text field, press `Ctrl+Alt+Space`, speak, press it again.
 
+When the connection breaks while you speak, keep speaking: the app opens a new link,
+and if none holds it sends the whole recording once you stop (a notice says so).
+
 A dictation stops by itself after 10 minutes, so a forgotten microphone cannot run up
 a bill. Running the app a second time with `--toggle` starts or stops a dictation in the
 running app.
@@ -82,6 +99,14 @@ running app.
 - **Clipboard.** Only text is put back after the paste. A copied image or file is lost.
 - **Linux keychain.** Without a Secret Service (GNOME Keyring, KWallet) the sign-in lasts
   until the app closes; the app says so.
+- **A recording is kept in memory only.** When the connection is gone and the one-file
+  send fails too, the dictation is lost; the Android keyboard keeps such a recording on
+  the phone and tries again later, this app does not.
+- **Recent writings are plain text on the disk** (`recent.json` in the app's data folder,
+  readable by the user only on Linux and macOS) until «پاک کردن» is pressed. The
+  account's list on the server is not cleared by it.
+- **The window was drawn in Chromium only** (the built files with made-up data). The
+  real window uses the system's web view (WebKitGTK, WKWebView, WebView2).
 
 ## Logs
 
@@ -92,20 +117,28 @@ One JSON object per line in `events.jsonl` (rotated at 1 MB, one old file kept):
 - Windows: `%LOCALAPPDATA%\app.getmirza.desktop\logs\`
 
 Every event of one dictation has the same `session_id`: `dictation_start`,
-`dictation_socket_open`, `dictation_stop`, `dictation_end` (how it ended, audio length,
-number of characters, failure name), `dictation_inserted`. The same id is sent to the
-server as `attempt_id`, so one dictation can be followed on both sides. The log holds
-sizes, names and technical error details; there is no way to write dictated text or
-audio into it.
+`dictation_socket_open`, `dictation_reconnect`, `dictation_without_link`,
+`dictation_whole_audio`, `dictation_stop`, `dictation_cleanup` (mode, time, lengths),
+`dictation_end` (how it ended, audio length, number of characters, new links, whether
+the one-file send was used, failure name), `dictation_inserted`. The same id is sent to
+the server as `attempt_id` on every link and on the one-file send, so one dictation is
+charged once and can be followed on both sides. Outside a dictation:
+`subscription_failed`, `history_failed`, `purchase_page`, `purchase_failed`,
+`language_changed`, `cleanup_changed`, `recent_cleared`. The log holds sizes, names and
+technical error details; there is no way to write dictated text, audio, a token or a
+payment link into it. «باز کردن پوشهٔ گزارش» in the settings opens this folder.
 
 ## Code
 
 - `crates/core`: everything that needs no screen, microphone or keychain: the socket
-  protocol, the session, sign-in and token renewal, the insert steps, audio conversion,
-  the Persian messages, the log. All tests are here.
+  protocol, the session, the recovery around it (`dictation.rs`), the other requests of
+  the service (`api.rs`), the subscription's sentences, the recent writings, sign-in and
+  token renewal, the insert steps, audio conversion, the Persian messages, the log. All
+  tests are here; `tests/` has the local servers.
 - `src-tauri`: the app: tray, shortcut, microphone (`cpal`), keychain (`keyring`), and
   `src/insert/` with one small file per system for the paste keys (`enigo`).
-- `src`: the window (plain TypeScript, Persian, right to left).
+- `src`: the window (plain TypeScript, Persian, right to left). `cards.ts` draws the
+  cards of D3 from the event `cards`; every sentence is made in Rust.
 
 ```sh
 cargo test --workspace
@@ -128,10 +161,32 @@ Do these on Linux X11, macOS and Windows. Each run leaves a `session_id` in the 
    Expected: the tray icon gets a red dot while listening; the sentence appears in the
    editor; what was on the clipboard before is still there.
 4. Repeat step 3 with the Persian keyboard layout active. Expected: the same.
-5. Turn the network off and dictate. Expected: «دیکته انجام نشد. اینترنت وصل نیست؛ …».
+5. Turn the network off, start a dictation, say one sentence and stop. Expected: a
+   notice that the connection is gone and the recording is sent as one file, then
+   «ارسال صدا نشد. اینترنت وصل نیست؛ …».
 6. Close and reopen the app. Expected: still signed in.
 7. Change the shortcut in the window and dictate with the new one.
 8. Linux Wayland only: dictate. Expected: the notice «متن کپی شد؛ …» and Ctrl+V pastes it.
+9. Look at «اشتراک دیکتهٔ آنلاین». Expected: the time left and the end date as the Android
+   keyboard shows them for the same account, or «اشتراک فعالی ندارید. …».
+10. First dictation after opening the app. Expected: one notice of where it is paid from
+    («این دیکته از بستهٔ دیکتهٔ شما کم می‌شود؛ … مانده.» or «بستهٔ دیکتهٔ فعالی ندارید؛ …»),
+    and none at the second dictation. With the window hidden it is a system notification.
+11. Press a «خرید …» button. Expected: the payment page opens in the browser. After a
+    payment, click the app's window. Expected: the time left grows.
+12. Choose «فقط انگلیسی», dictate an English sentence; choose «فقط فارسی», dictate a
+    Persian one. Expected: each is written in its language.
+13. Dictate with «مرتب‌سازی متن» on «خاموش», then on «سریع». Expected: the second text has
+    its punctuation and spelling put right. The log has `dictation_cleanup` with `ok`.
+14. Look at «نوشته‌های اخیر». Expected: the dictations of this test under «روی این دستگاه»;
+    «کپی» puts one on the clipboard; «پاک کردن» empties that list; dictations made on
+    another device are under «در حساب میرزا».
+15. Start a dictation, speak, turn the network off for five seconds and on again, speak
+    on, stop. Expected: the whole text is inserted; the log has `dictation_reconnect`.
+16. Start a dictation, turn the network off for 30 seconds while speaking, turn it on,
+    stop. Expected: the notice «ارتباط قطع شد؛ ضبط ادامه دارد. …», then the whole text; the
+    log has `dictation_whole_audio` and `whole_audio: succeeded`.
+17. Press «باز کردن پوشهٔ گزارش». Expected: the file manager shows `events.jsonl`.
 
 ## Open issues
 
@@ -143,5 +198,10 @@ Do these on Linux X11, macOS and Windows. Each run leaves a `session_id` in the 
   Android keyboard has none yet.
 - **A refused token** makes production answer the handshake with HTTP 403, which the app
   shows as "sign out and in again", not as "signed out".
-- No fallback that sends the whole recording as a file when the live link is too slow
-  (the Android keyboard has one).
+- **Two cases of the Android keyboard's fallback are not here.** It also sends the
+  recording as one file when the live link is more than a second behind at the moment
+  the user stops, and when the link has not opened two seconds after the user stopped.
+  This app waits for the link instead (15 s to open, then the wait for the last words).
+- **After D2 (offline) is merged** two things need a decision: the window then has two
+  language choices (this one for online, D2's for offline), and a text dictated offline
+  by a signed-in user also goes through the cleanup.
