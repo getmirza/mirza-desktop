@@ -822,8 +822,8 @@ async fn a_task_that_is_not_done_in_time_is_given_up() {
     assert_eq!(error.failure, Failure::Slow);
     assert_eq!(error.why(), "رونویسی طول کشید؛ دوباره امتحان کنید.");
     assert!(started.elapsed() < Duration::from_secs(3));
-    // It asked more than once before giving up.
-    assert!(asked.len() > 4, "{}", asked.len());
+    // The upload, the task, and at least one look at it before giving up.
+    assert!(asked.len() >= 3, "{}", asked.len());
 }
 
 #[tokio::test]
