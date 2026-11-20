@@ -94,6 +94,7 @@ async fn run(app: &AppHandle, shared: &Arc<Shared>) {
                 }
             }
             show_window(app);
+            crate::cards::refresh_soon(app);
         }
         Err(error) => failed(app, shared, &error),
     }
@@ -165,4 +166,5 @@ pub fn sign_out(app: &AppHandle) {
         ui.live_text.clear();
     }
     publish(app);
+    crate::cards::signed_out(app);
 }

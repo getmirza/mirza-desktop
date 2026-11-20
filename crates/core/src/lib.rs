@@ -5,6 +5,7 @@
 //! dictation session, the insert logic, audio conversion and the event log.
 //! The Tauri crate adds the devices (microphone, clipboard, keys, keychain).
 
+pub mod api;
 pub mod audio;
 pub mod auth;
 pub mod errors;
@@ -15,6 +16,7 @@ pub mod protocol;
 pub mod secret;
 pub mod session;
 pub mod settings;
+pub mod subscription;
 pub mod transcript;
 
 /// Production endpoints and the OAuth client. No secrets: the device flow uses a public client.

@@ -43,6 +43,25 @@ impl ReqwestForm {
             .map_err(|e| e.to_string())?;
         Ok(Self { client })
     }
+
+    pub(crate) fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
+    /// Sends a request built on [`Self::client`] and reads the whole answer.
+    pub(crate) async fn send(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<FormResponse, HttpError> {
+        let fail = |e: reqwest::Error| HttpError {
+            failure: classify(&e),
+            detail: e.without_url().to_string(),
+        };
+        let response = request.send().await.map_err(fail)?;
+        let status = response.status().as_u16();
+        let body = response.text().await.map_err(fail)?;
+        Ok(FormResponse { status, body })
+    }
 }
 
 fn classify(error: &reqwest::Error) -> Failure {

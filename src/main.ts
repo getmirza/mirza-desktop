@@ -3,6 +3,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { startCards } from "./cards";
 import { isModifierOnly, shortcutFromKeyPress } from "./shortcut";
 
 interface Notice {
@@ -159,4 +160,5 @@ async function start(): Promise<void> {
   render(await invoke<AppState>("get_state"));
 }
 
+void startCards();
 void start();

@@ -1,6 +1,7 @@
 //! Mirza dictation for the desktop: a tray app that types what the user says into
 //! the focused app. The logic that needs no devices is in `mirza-desktop-core`.
 
+mod cards;
 mod dictation;
 pub mod insert;
 mod keychain;
@@ -163,6 +164,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sign_in_task: Mutex::new(None),
     });
     app.manage(shared.clone());
+    cards::setup(&handle);
     shared.log.info(
         "app_start",
         None,
@@ -207,6 +209,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             ),
         }
         publish(&handle);
+        cards::refresh_soon(&handle);
     });
     Ok(())
 }
@@ -250,6 +253,8 @@ pub fn run() {
             sign_out,
             toggle_dictation,
             dismiss_notice,
+            cards::cards_get,
+            cards::cards_refresh,
             open_accessibility_settings,
             set_shortcut,
         ])

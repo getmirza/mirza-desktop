@@ -256,6 +256,8 @@ fn finish(app: &AppHandle, shared: &Arc<Shared>, session_id: &str, outcome: Sess
         let mut ui = shared.ui();
         ui.signed_in = false;
         ui.account = None;
+        drop(ui);
+        crate::cards::signed_out(app);
     }
 
     let mut notice = None;
@@ -316,4 +318,6 @@ fn finish(app: &AppHandle, shared: &Arc<Shared>, session_id: &str, outcome: Sess
         }
         None => publish(app),
     }
+    // The dictation used up some of the subscription.
+    crate::cards::refresh_soon(app);
 }
