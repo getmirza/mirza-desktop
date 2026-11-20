@@ -99,8 +99,10 @@ against the same SHA-256, the same levels, and the same rules.
 - **Until a level is downloaded, dictation stays online**, and the card says so.
 - **Memory rule.** A level is offered only when its measured peak memory, times five,
   fits in the machine's memory (the Android rule, unchanged): the accurate Persian
-  level needs a machine with more than 3 GB. The peaks are the Android measurements;
-  they were not measured again on desktop.
+  level needs a machine with more than 3 GB. The peaks are the Android measurements.
+  On Linux x64 the same engine stayed under them for a 37 s recording (122 MB against
+  154 for the light Persian level, 284 against 460 for the balanced one, 135 against
+  220 for the light English one), so the rule is on the safe side here.
 - **Live text.** The light Persian level decodes while you speak. The other levels
   decode each phrase at its pause (700 ms) and show a preview about once a second.
 - **Numbers** said as words are written as Persian digits («صد و بیست و سه» → «۱۲۳»),
