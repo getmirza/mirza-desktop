@@ -892,7 +892,45 @@ async fn a_link_that_breaks_when_the_network_is_gone_goes_on_on_this_machine() {
     assert!(run.asked.is_empty());
     assert_eq!(run.outcome.whole_audio, WholeAudio::NotUsed);
     assert!(!run.outcome.may_clean_up());
-    assert!(!run.outcome.used_service());
+    // The broken live link was open, so the subscription may have been used: read it again.
+    assert!(run.outcome.used_service());
+}
+
+#[tokio::test]
+async fn a_model_that_fails_after_a_broken_link_keeps_the_words_and_says_so() {
+    let run = dictate(Scene {
+        offline_from: 1,
+        model: Err("the model broke"),
+        more: 30,
+        stop: Stop::When(|events| events.contains(&DictationEvent::Reconnecting(1))),
+        ..scene(vec![Link::Drops(Some("فردا ")), Link::Transcribes])
+    })
+    .await;
+
+    assert_eq!(run.outcome.failure, Some(Failure::OfflineEngine));
+    // The words the live link heard are inserted, and the user is told the text stopped.
+    assert_eq!(run.outcome.text, "فردا");
+    assert_eq!(
+        run.outcome.notice().as_deref(),
+        Some("دیکتهٔ آفلاین روی این دستگاه کار نکرد؛ دوباره امتحان کنید، یا در تنظیمات «آنلاین» را انتخاب کنید.")
+    );
+    assert!(run.asked.is_empty());
+}
+
+#[tokio::test]
+async fn an_empty_result_here_does_not_bring_back_the_broken_links_words() {
+    let run = dictate(Scene {
+        offline_from: 1,
+        model: Ok(""),
+        more: 30,
+        stop: Stop::When(|events| events.contains(&DictationEvent::Reconnecting(1))),
+        ..scene(vec![Link::Drops(Some("فردا ")), Link::Transcribes])
+    })
+    .await;
+
+    // This machine heard the whole recording and found no words: nothing half is inserted.
+    assert_eq!(run.outcome.failure, None);
+    assert_eq!(run.outcome.text, "");
 }
 
 #[tokio::test]

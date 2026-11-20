@@ -88,6 +88,9 @@ pub struct DictationOutcome {
     pub audio_bytes: u64,
     /// Whether a live link was opened.
     pub opened: bool,
+    /// Whether a link to the service was opened (it may have used the subscription), even
+    /// when the dictation then went on on this machine.
+    pub online_opened: bool,
     pub billing: Option<&'static str>,
     /// How the last live link ended ([`SessionEnd::name`]).
     pub end: &'static str,
@@ -111,7 +114,12 @@ impl DictationOutcome {
             Some(failure) if self.text.is_empty() => Some(failure.dictation_message()),
             // What was recognised is inserted; the reason is said when the user has to do
             // something: about the account, or start again after the server closed it.
-            Some(failure) if failure.needs_user_action() || failure == Failure::SessionOver => {
+            // The model on this machine stopped mid-way: the text may be cut short.
+            Some(failure)
+                if failure.needs_user_action()
+                    || failure == Failure::SessionOver
+                    || failure == Failure::OfflineEngine =>
+            {
                 Some(failure.why_fa().to_string())
             }
             Some(_) => None,
@@ -128,7 +136,7 @@ impl DictationOutcome {
 
     /// The dictation went to the service, so it may have used up some of the subscription.
     pub fn used_service(&self) -> bool {
-        self.engine == Engine::Online
+        self.engine == Engine::Online || self.online_opened
     }
 
     /// The fields of the `dictation_end` log event: sizes and names, never the text.
@@ -305,11 +313,18 @@ where
         };
         let session = link.session;
         let heard = !session.text.is_empty();
-        if heard {
+        // This machine heard the whole recording again: its answer replaces what a broken
+        // live link heard, even when it is empty. Only a model that failed keeps those words.
+        let replaces =
+            outcome.engine == Engine::Offline && !matches!(session.end, SessionEnd::Failed(_));
+        if heard || replaces {
             seen = session.text;
         }
         outcome.billing = session.billing.or(outcome.billing);
         outcome.opened |= session.opened;
+        if outcome.engine == Engine::Online {
+            outcome.online_opened |= session.opened;
+        }
         outcome.end = session.end.name();
         outcome.detail = session.detail;
         let spoke = recorder.bytes() >= MIN_SPEECH_BYTES;
