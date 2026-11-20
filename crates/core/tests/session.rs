@@ -9,7 +9,8 @@ use futures_util::{SinkExt, StreamExt};
 use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::log::EventLog;
 use mirza_desktop_core::session::{
-    run_session, SessionEnd, SessionEvent, SessionOutcome, SessionParams,
+    run_link, run_session, LinkEvent, PaidFrom, SessionEnd, SessionEvent, SessionOutcome,
+    SessionParams,
 };
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
@@ -318,6 +319,48 @@ async fn a_dictation_sends_config_audio_and_end_and_returns_the_text() {
         Some(&SessionEvent::Live(
             " فردا ساعت ده با تیم جلسه داریم.".into()
         ))
+    );
+}
+
+#[tokio::test]
+async fn a_link_also_reports_how_it_is_paid_and_the_servers_task() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        serve(stream, Script::Transcribe, seen).await;
+    });
+    let mut params =
+        SessionParams::dictation(&format!("http://{address}/api/ai/v1"), "tok-1", "session-1");
+    params.finish_grace = Duration::from_millis(300);
+    let (audio, audio_rx) = mpsc::unbounded_channel();
+    for block in mic_blocks(25) {
+        audio.send(block).unwrap();
+    }
+    drop(audio);
+    let mut events = Vec::new();
+
+    let link = run_link(params, audio_rx, |event| events.push(event)).await;
+
+    assert_eq!(link.session.end, SessionEnd::Finished);
+    assert_eq!(link.session.text, "فردا ساعت ده با تیم جلسه داریم.");
+    assert_eq!(link.task_uid.as_deref(), Some("0193-abc"));
+    assert_eq!(
+        events.first(),
+        Some(&LinkEvent::Session(SessionEvent::Opened))
+    );
+    let paid: Vec<&LinkEvent> = events
+        .iter()
+        .filter(|event| matches!(event, LinkEvent::Paid(_)))
+        .collect();
+    assert_eq!(
+        paid,
+        [&LinkEvent::Paid(PaidFrom {
+            billing: "subscription".into(),
+            seconds_left: Some(3540),
+            reason: None,
+        })]
     );
 }
 

@@ -7,7 +7,8 @@ use std::sync::{Mutex, MutexGuard};
 use mirza_desktop_core::api::{Api, ApiError};
 use mirza_desktop_core::auth::{valid_access_token, TokenError};
 use mirza_desktop_core::log::{now_secs, Field};
-use mirza_desktop_core::subscription::Subscription;
+use mirza_desktop_core::session::PaidFrom;
+use mirza_desktop_core::subscription::{PaidFromMemory, Subscription};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -20,6 +21,8 @@ struct Known {
 
 pub struct Cards {
     known: Mutex<Known>,
+    /// How the last dictation of this run was paid. Kept across sign-ins, as on Android.
+    paid_from: Mutex<PaidFromMemory>,
     /// One read of the service at a time.
     reading: tokio::sync::Mutex<()>,
 }
@@ -50,6 +53,7 @@ impl Cards {
 pub fn setup(app: &AppHandle) {
     app.manage(Cards {
         known: Mutex::new(Known::default()),
+        paid_from: Mutex::new(PaidFromMemory::default()),
         reading: tokio::sync::Mutex::new(()),
     });
 }
@@ -134,6 +138,15 @@ pub fn refresh_soon(app: &AppHandle) {
 pub fn signed_out(app: &AppHandle) {
     *cards(app).known() = Known::default();
     publish(app);
+}
+
+/// What to tell the user about how the running dictation is paid, or nothing.
+pub fn paid_from_notice(app: &AppHandle, paid: &PaidFrom) -> Option<String> {
+    cards(app)
+        .paid_from
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .notice(paid)
 }
 
 #[tauri::command]

@@ -11,7 +11,9 @@ use mirza_desktop_core::auth::{valid_access_token, TokenError, TokenStore};
 use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::insert::InsertOutcome;
 use mirza_desktop_core::log::{now_secs, Field};
-use mirza_desktop_core::session::{run_session, SessionEvent, SessionOutcome, SessionParams};
+use mirza_desktop_core::session::{
+    run_link, LinkEvent, SessionEvent, SessionOutcome, SessionParams,
+};
 use tauri::AppHandle;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
@@ -210,8 +212,8 @@ async fn transcribe(
     };
     let started = Instant::now();
     let params = SessionParams::dictation(&shared.api_base, &token, session_id);
-    run_session(params, audio, |event| match event {
-        SessionEvent::Opened => shared.log.info(
+    let link = run_link(params, audio, |event| match event {
+        LinkEvent::Session(SessionEvent::Opened) => shared.log.info(
             "dictation_socket_open",
             Some(session_id),
             &[(
@@ -219,12 +221,19 @@ async fn transcribe(
                 Field::Int(started.elapsed().as_millis() as i64),
             )],
         ),
-        SessionEvent::Live(text) => {
+        LinkEvent::Session(SessionEvent::Live(text)) => {
             shared.ui().live_text = text;
             publish(app);
         }
+        // Where this dictation is paid from, when that is news to the user.
+        LinkEvent::Paid(paid) => {
+            if let Some(text) = crate::cards::paid_from_notice(app, &paid) {
+                notify(app, Notice::info(text));
+            }
+        }
     })
-    .await
+    .await;
+    link.session
 }
 
 /// Inserts the text and tells the user what happened. Runs on a blocking thread.

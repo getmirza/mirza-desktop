@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use crate::session::PaidFrom;
+
 /// The subscription of the signed-in user (`GET /dictation/subscription`): the online
 /// dictation seconds left, when they end, and how many subscription dictations run now
 /// of the most allowed.
@@ -68,6 +70,50 @@ impl Subscription {
             })
             .unwrap_or_default();
         format!("{left} دیکتهٔ آنلاین باقی مانده{until}{busy}.")
+    }
+}
+
+/// Tells the user where a dictation is paid from: on the first dictation of this run of
+/// the app and whenever it changes, not on every dictation (the Android keyboard's rule).
+#[derive(Debug, Default)]
+pub struct PaidFromMemory {
+    /// How the last dictation was paid: `subscription` or `coin`.
+    last: Option<String>,
+}
+
+impl PaidFromMemory {
+    /// What to tell the user about this `session` message, or nothing; then remembers it.
+    /// - The session limit, always: two dictations already use the subscription.
+    /// - On the first dictation and on a change: from the subscription (with the time
+    ///   left when it is a minute or more), or from coins because no time is left.
+    /// - Other coin sessions (the service could not read the subscription, a later link
+    ///   of the same dictation) say nothing and are not remembered.
+    pub fn notice(&mut self, paid: &PaidFrom) -> Option<String> {
+        let from_subscription = paid.billing == "subscription";
+        let reason = paid.reason.as_deref();
+        let notice = if !from_subscription && reason == Some("session_limit") {
+            Some(
+                "دو دیکتهٔ هم‌زمان از اشتراک شما در حال اجراست. این دیکته از سکه‌ها کم می‌شود."
+                    .to_string(),
+            )
+        } else if self.last.as_deref() == Some(paid.billing.as_str()) {
+            None
+        } else if from_subscription {
+            let left = paid
+                .seconds_left
+                .filter(|seconds| *seconds >= 60)
+                .map(|seconds| format!("؛ {} مانده", hours_left_text(seconds)))
+                .unwrap_or_default();
+            Some(format!("این دیکته از بستهٔ دیکتهٔ شما کم می‌شود{left}."))
+        } else if reason == Some("no_seconds") {
+            Some("بستهٔ دیکتهٔ فعالی ندارید؛ دیکتهٔ آنلاین از سکه‌های شما کم می‌شود.".to_string())
+        } else {
+            None
+        };
+        if from_subscription || reason == Some("no_seconds") {
+            self.last = Some(paid.billing.clone());
+        }
+        notice
     }
 }
 
@@ -160,6 +206,114 @@ pub fn jalali_date(iso: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paid(billing: &str, seconds_left: Option<u64>, reason: Option<&str>) -> PaidFrom {
+        PaidFrom {
+            billing: billing.into(),
+            seconds_left,
+            reason: reason.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_first_dictation_says_where_it_is_paid_from_and_the_next_ones_do_not() {
+        let mut memory = PaidFromMemory::default();
+        assert_eq!(
+            memory
+                .notice(&paid("subscription", Some(3540), None))
+                .as_deref(),
+            Some("این دیکته از بستهٔ دیکتهٔ شما کم می‌شود؛ ۵۹ دقیقه مانده.")
+        );
+        assert_eq!(memory.notice(&paid("subscription", Some(3400), None)), None);
+        assert_eq!(memory.notice(&paid("subscription", Some(30), None)), None);
+    }
+
+    #[test]
+    fn under_a_minute_left_is_not_said() {
+        for left in [Some(59), Some(0), None] {
+            let mut memory = PaidFromMemory::default();
+            assert_eq!(
+                memory.notice(&paid("subscription", left, None)).as_deref(),
+                Some("این دیکته از بستهٔ دیکتهٔ شما کم می‌شود.")
+            );
+        }
+        let mut memory = PaidFromMemory::default();
+        assert_eq!(
+            memory
+                .notice(&paid("subscription", Some(60), None))
+                .as_deref(),
+            Some("این دیکته از بستهٔ دیکتهٔ شما کم می‌شود؛ ۱ دقیقه مانده.")
+        );
+    }
+
+    #[test]
+    fn a_change_of_payment_is_said_once() {
+        let mut memory = PaidFromMemory::default();
+        memory.notice(&paid("subscription", Some(120), None));
+        // The hours ran out: coins from now on.
+        let coins = "بستهٔ دیکتهٔ فعالی ندارید؛ دیکتهٔ آنلاین از سکه‌های شما کم می‌شود.";
+        assert_eq!(
+            memory
+                .notice(&paid("coin", None, Some("no_seconds")))
+                .as_deref(),
+            Some(coins)
+        );
+        assert_eq!(memory.notice(&paid("coin", None, Some("no_seconds"))), None);
+        // Hours were bought: the subscription again.
+        assert!(memory
+            .notice(&paid("subscription", Some(36_000), None))
+            .is_some_and(|notice| notice.contains("۱۰ ساعت مانده")));
+    }
+
+    #[test]
+    fn no_subscription_at_the_first_dictation_says_coins() {
+        let mut memory = PaidFromMemory::default();
+        assert_eq!(
+            memory
+                .notice(&paid("coin", None, Some("no_seconds")))
+                .as_deref(),
+            Some("بستهٔ دیکتهٔ فعالی ندارید؛ دیکتهٔ آنلاین از سکه‌های شما کم می‌شود.")
+        );
+    }
+
+    #[test]
+    fn the_session_limit_is_said_every_time_and_changes_nothing() {
+        let limit = "دو دیکتهٔ هم‌زمان از اشتراک شما در حال اجراست. این دیکته از سکه‌ها کم می‌شود.";
+        let mut memory = PaidFromMemory::default();
+        memory.notice(&paid("subscription", Some(3600), None));
+        for _ in 0..2 {
+            assert_eq!(
+                memory
+                    .notice(&paid("coin", None, Some("session_limit")))
+                    .as_deref(),
+                Some(limit)
+            );
+        }
+        // Still "subscription" in memory: the next subscription dictation says nothing.
+        assert_eq!(memory.notice(&paid("subscription", Some(3500), None)), None);
+    }
+
+    #[test]
+    fn other_coin_sessions_say_nothing_and_are_not_remembered() {
+        let mut memory = PaidFromMemory::default();
+        // The service could not read the subscription, or a later link of one dictation.
+        assert_eq!(
+            memory.notice(&paid("coin", None, Some("unavailable"))),
+            None
+        );
+        assert_eq!(memory.notice(&paid("coin", None, Some("attempt"))), None);
+        assert_eq!(memory.notice(&paid("coin", None, None)), None);
+        // The first real answer is still told.
+        assert!(memory
+            .notice(&paid("subscription", Some(3600), None))
+            .is_some());
+        // And after it, an unreadable subscription does not count as a change to coins.
+        assert_eq!(
+            memory.notice(&paid("coin", None, Some("unavailable"))),
+            None
+        );
+        assert_eq!(memory.notice(&paid("subscription", Some(3500), None)), None);
+    }
 
     #[test]
     fn reads_the_servers_answer() {
