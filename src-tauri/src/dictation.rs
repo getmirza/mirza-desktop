@@ -329,6 +329,7 @@ fn finish(
                 ));
             }
         }
+        crate::cards::remember(app, &outcome.text);
         // Text was inserted, but the account needs the user: say so too.
         if let Some(failure) = failure.filter(|failure| failure.needs_user_action()) {
             let also = notice.map(|n| format!(" {}", n.text)).unwrap_or_default();

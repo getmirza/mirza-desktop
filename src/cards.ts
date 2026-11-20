@@ -1,5 +1,5 @@
 // The cards that need the Mirza service: what is left of the dictation subscription and
-// the packages to buy, and the settings of online dictation. It draws what the Rust side reports (event "cards"); every
+// the packages to buy, the settings of online dictation, and the recent writings. It draws what the Rust side reports (event "cards"); every
 // sentence comes from there.
 
 import { invoke } from "@tauri-apps/api/core";
@@ -12,6 +12,9 @@ interface Cards {
   buying: boolean;
   languages: Choice[];
   cleanup: Choice[];
+  recent: string[];
+  history: { text: string; date: string | null }[];
+  writingsNote: string | null;
 }
 
 interface Choice {
@@ -46,6 +49,30 @@ function drawChoices(id: string, choices: Choice[], command: string): void {
   );
 }
 
+/** One past dictation: its text (two lines of it), its date when known, and «کپی». */
+function writingRow(text: string, date: string | null): HTMLLIElement {
+  const row = document.createElement("li");
+  const words = document.createElement("p");
+  words.dir = "auto";
+  words.textContent = text;
+  const copy = button("plain small", "کپی", () => {
+    invoke("copy_text", { text }).then(
+      () => (copy.textContent = "کپی شد"),
+      (error) => (copy.textContent = String(error)),
+    );
+    setTimeout(() => (copy.textContent = "کپی"), 2500);
+  });
+  row.append(words);
+  if (date) {
+    const when = document.createElement("span");
+    when.className = "muted small";
+    when.textContent = date;
+    row.append(when);
+  }
+  row.append(copy);
+  return row;
+}
+
 function render(cards: Cards): void {
   const line = element("subscription-text");
   line.hidden = cards.subscription === null;
@@ -60,6 +87,13 @@ function render(cards: Cards): void {
   element("buying").hidden = !cards.buying;
   drawChoices("languages", cards.languages, "set_language");
   drawChoices("cleanup", cards.cleanup, "set_cleanup");
+  element("recent-title").hidden = cards.recent.length === 0;
+  element("recent").replaceChildren(...cards.recent.map((text) => writingRow(text, null)));
+  element("history-title").hidden = cards.history.length === 0;
+  element("history").replaceChildren(...cards.history.map((item) => writingRow(item.text, item.date)));
+  const note = element("writings-note");
+  note.hidden = cards.writingsNote === null;
+  note.textContent = cards.writingsNote ?? "";
 }
 
 export async function startCards(): Promise<void> {
@@ -67,4 +101,5 @@ export async function startCards(): Promise<void> {
   render(await invoke<Cards>("cards_get"));
   // Coming back to the window: the hours may have changed (a purchase in the browser).
   window.addEventListener("focus", () => void invoke("cards_refresh"));
+  element("clear-recent").addEventListener("click", () => void invoke("clear_recent"));
 }

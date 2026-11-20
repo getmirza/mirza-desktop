@@ -305,6 +305,47 @@ async fn a_failed_cleanup_says_why_and_never_keeps_the_text() {
 }
 
 #[tokio::test]
+async fn the_accounts_last_dictations_are_asked_for() {
+    let server = FakeServer::start(|asked| match asked.header("authorization") {
+        "Bearer tok-1" => reply(
+            200,
+            r#"{"items":[{"uid":"h1","text":"متن یک","raw_text":"متن یک","created_at":"2026-11-20T08:00:00Z"}]}"#,
+        ),
+        "Bearer bare" => reply(200, r#"[{"uid":"h2","text":"متن دو"}]"#),
+        "Bearer odd" => reply(200, "<html>متن</html>"),
+        _ => reply(401, r#"{"detail":"Not authenticated"}"#),
+    })
+    .await;
+    let base = server.api_base();
+    let api = |token| Api {
+        http: &server.http,
+        api_base: &base,
+        token,
+    };
+
+    let history = api("tok-1").history().await.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].uid, "h1");
+    assert_eq!(history[0].text, "متن یک");
+    assert_eq!(history[0].created_at, "2026-11-20T08:00:00Z");
+    assert_eq!(api("bare").history().await.unwrap()[0].text, "متن دو");
+
+    let asked = server.asked();
+    assert_eq!(asked[0].method, "GET");
+    assert_eq!(
+        asked[0].path,
+        "/api/ai/v1/dictation/history?limit=30&scope=dictation"
+    );
+    assert_eq!(asked[0].header("authorization"), "Bearer tok-1");
+
+    let odd = api("odd").history().await.unwrap_err();
+    assert_eq!(odd.failure, Failure::ServerDown);
+    assert!(!format!("{odd:?}").contains("متن"));
+    let refused = api("old").history().await.unwrap_err();
+    assert_eq!(refused.failure, Failure::SignedOut);
+}
+
+#[tokio::test]
 async fn nothing_listening_is_no_internet() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/api/ai/v1", listener.local_addr().unwrap());

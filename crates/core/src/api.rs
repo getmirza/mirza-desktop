@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use crate::auth::server_text;
 use crate::errors::{from_http_status, Failure};
 use crate::http::{HttpError, ReqwestForm};
+use crate::recent::{parse_history, HistoryItem, HISTORY_ASKED};
 use crate::subscription::Subscription;
 
 const SHORT_WAIT: Duration = Duration::from_secs(20);
@@ -181,6 +182,15 @@ impl Api<'_> {
             })
             .filter(|cleaned| !cleaned.is_empty())
             .ok_or_else(|| ApiError::answer(name, "answer without a text"))
+    }
+
+    /// The account's last dictations (`GET /dictation/history`).
+    pub async fn history(&self) -> Result<Vec<HistoryItem>, ApiError> {
+        let name = "history";
+        let path = format!("/dictation/history?limit={HISTORY_ASKED}&scope=dictation");
+        let request = self.http.client().get(self.url(&path));
+        let body = self.call(name, request, SHORT_WAIT).await?;
+        parse_history(&body).ok_or_else(|| ApiError::answer(name, "answer not read"))
     }
 
     /// The dictation subscription: hours left and live dictations. `None` while the

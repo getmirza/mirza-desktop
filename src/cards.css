@@ -40,3 +40,44 @@
   border-color: var(--accent);
   font-weight: 600;
 }
+
+.row[hidden] {
+  display: none;
+}
+
+.writings {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.writings li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.writings p {
+  display: -webkit-box;
+  flex: 1;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.writings span,
+.writings button {
+  flex-shrink: 0;
+}
+
+#history-title {
+  margin-top: 8px;
+}

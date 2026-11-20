@@ -164,7 +164,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sign_in_task: Mutex::new(None),
     });
     app.manage(shared.clone());
-    cards::setup(&handle, &settings);
+    cards::setup(&handle, &settings, app.path().app_data_dir()?);
     shared.log.info(
         "app_start",
         None,
@@ -258,6 +258,8 @@ pub fn run() {
             cards::buy_plan,
             cards::set_language,
             cards::set_cleanup,
+            cards::clear_recent,
+            cards::copy_text,
             open_accessibility_settings,
             set_shortcut,
         ])

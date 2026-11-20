@@ -13,6 +13,7 @@ pub mod http;
 pub mod insert;
 pub mod log;
 pub mod protocol;
+pub mod recent;
 pub mod secret;
 pub mod session;
 pub mod settings;
