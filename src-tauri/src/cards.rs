@@ -1,13 +1,15 @@
 //! The cards of the window that need the Mirza service: what the user has left of the
 //! dictation subscription, the packages to buy, the settings of online dictation, and the
-//! recent writings; and the button that opens the folder of the event log. The window gets their picture as the event `cards` (and the
-//! command `cards_get`), apart from the main `state` event.
+//! recent writings; and the button that opens the folder of the event log. The window
+//! gets their picture as the event `cards` (and the command `cards_get`), apart from the
+//! main `state` event.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use mirza_desktop_core::api::{Api, ApiError};
 use mirza_desktop_core::auth::{valid_access_token, TokenError};
+use mirza_desktop_core::errors::Failure;
 use mirza_desktop_core::log::{now_secs, Field};
 use mirza_desktop_core::recent::{self, HistoryItem};
 use mirza_desktop_core::session::PaidFrom;
@@ -196,6 +198,8 @@ pub async fn refresh(app: &AppHandle) {
                 let mut ui = shared.ui();
                 ui.signed_in = false;
                 ui.account = None;
+                // In the window only: nobody is waiting for this read.
+                ui.notice = Some(Notice::error(Failure::SignedOut.why_fa()));
             }
             crate::state::publish(app);
             return signed_out(app);
