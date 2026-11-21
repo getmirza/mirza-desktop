@@ -27,15 +27,16 @@ jobs:
           - name: linux
             # Oldest supported Ubuntu: the AppImage carries the build machine's libraries and needs its glibc or newer.
             # Built on ubuntu-latest it needed glibc 2.43 and did not start on Debian 13 (2.41) (test, 2026-11-19).
-            os: ubuntu-22.04
+            # Blacksmith (owner, 21 Nov): GitHub's own runners are blocked by billing. 22.04 for the glibc reason above.
+            os: blacksmith-4vcpu-ubuntu-2204
             targets: ""
             tauri_args: ""
           - name: macos
-            os: macos-latest
+            os: blacksmith-6vcpu-macos-latest
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             tauri_args: --target universal-apple-darwin
           - name: windows
-            os: windows-latest
+            os: blacksmith-4vcpu-windows-2025
             targets: ""
             tauri_args: ""
     steps:
