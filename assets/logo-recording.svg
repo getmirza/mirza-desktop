@@ -1,0 +1,6 @@
+<svg width="1254" height="1254" viewBox="0 0 1254 1254" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <!-- The tray icon while the microphone is on: the logo with a red dot. -->
+  <image href="logo.svg" x="0" y="0" width="1254" height="1254"/>
+  <circle cx="960" cy="960" r="250" fill="#ffffff"/>
+  <circle cx="960" cy="960" r="200" fill="#e5484d"/>
+</svg>
