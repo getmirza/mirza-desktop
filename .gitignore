@@ -8,3 +8,5 @@
 .env
 .env.*
 /dist-linux
+.test-models
+/dist-windows/

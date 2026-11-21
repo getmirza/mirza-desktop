@@ -1,0 +1,8 @@
+# The prebuilt sherpa-onnx static libraries for Windows are built with the static C
+# runtime (/MT), so the whole app must use it too; mixing the two runtimes does not link.
+# It also means the installed app does not need the Visual C++ runtime on the machine.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

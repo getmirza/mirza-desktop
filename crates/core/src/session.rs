@@ -46,10 +46,21 @@ impl SessionParams {
     /// A dictation against `api_base`. `session_id` is sent as `attempt_id`, so the server
     /// charges the dictation once and its records carry the id of the local log.
     pub fn dictation(api_base: &str, token: &str, session_id: &str) -> Self {
+        Self::dictation_in(api_base, token, session_id, &[])
+    }
+
+    /// [`Self::dictation`] with the languages the user speaks (`language_hints`); none
+    /// means Persian and English.
+    pub fn dictation_in(
+        api_base: &str,
+        token: &str,
+        session_id: &str,
+        language_hints: &[&str],
+    ) -> Self {
         Self {
             url: realtime_url(api_base),
             token: token.to_string(),
-            config_json: realtime_config_json(SAMPLE_RATE, &[], Some(session_id)),
+            config_json: realtime_config_json(SAMPLE_RATE, language_hints, Some(session_id)),
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             finish_grace: DEFAULT_FINISH_GRACE,
         }
@@ -63,6 +74,23 @@ pub enum SessionEvent {
     Opened,
     /// The text so far (settled words and the tail). For the screen only.
     Live(String),
+}
+
+/// How the server said this dictation is paid (its `session` message).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaidFrom {
+    /// `subscription` or `coin`.
+    pub billing: String,
+    pub seconds_left: Option<u64>,
+    /// Why not the subscription: `session_limit`, `no_seconds`, `attempt`, `unavailable`.
+    pub reason: Option<String>,
+}
+
+/// What one live link reports while it runs: the session events, and how it is paid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkEvent {
+    Session(SessionEvent),
+    Paid(PaidFrom),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +175,23 @@ impl SessionOutcome {
     }
 }
 
+/// The end of one live link: the session's outcome and what only the online service has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkOutcome {
+    pub session: SessionOutcome,
+    /// The server's id of the transcription (in `finished`), for the cleanup request.
+    pub task_uid: Option<String>,
+}
+
+impl From<SessionOutcome> for LinkOutcome {
+    fn from(session: SessionOutcome) -> Self {
+        Self {
+            session,
+            task_uid: None,
+        }
+    }
+}
+
 /// How long to wait for `finished` after the user stops. Recognition can run seconds
 /// behind the microphone on a long dictation, so the wait grows with the recording:
 /// the grace plus half the recorded time, at most 30 s (the rule of the Android keyboard).
@@ -161,12 +206,13 @@ struct Reader<F> {
     transcript: TranscriptAccumulator,
     on_event: F,
     billing: Option<&'static str>,
+    task_uid: Option<String>,
     detail: Option<String>,
     /// True once "end" was sent: a normal close is then an ending, not a break.
     ending: bool,
 }
 
-impl<F: FnMut(SessionEvent)> Reader<F> {
+impl<F: FnMut(LinkEvent)> Reader<F> {
     /// Handles one thing read from the socket; `Some` ends the session.
     fn incoming(&mut self, message: Option<Result<Message, WsError>>) -> Option<SessionEnd> {
         match message {
@@ -201,16 +247,30 @@ impl<F: FnMut(SessionEvent)> Reader<F> {
         match message {
             ServerMessage::Partial(_) | ServerMessage::Final(_) => {
                 self.transcript.apply(&message);
-                (self.on_event)(SessionEvent::Live(self.transcript.live_text()));
+                (self.on_event)(LinkEvent::Session(SessionEvent::Live(
+                    self.transcript.live_text(),
+                )));
                 None
             }
-            ServerMessage::Finished { .. } => Some(SessionEnd::Finished),
-            ServerMessage::Session { billing, .. } => {
+            ServerMessage::Finished { task_uid } => {
+                self.task_uid = task_uid;
+                Some(SessionEnd::Finished)
+            }
+            ServerMessage::Session {
+                billing,
+                seconds_left,
+                reason,
+            } => {
                 self.billing = Some(match billing.as_str() {
                     "subscription" => "subscription",
                     "coin" => "coin",
                     _ => "other",
                 });
+                (self.on_event)(LinkEvent::Paid(PaidFrom {
+                    billing,
+                    seconds_left,
+                    reason,
+                }));
                 None
             }
             ServerMessage::Error(error) => {
@@ -274,20 +334,37 @@ fn request(
 /// task that runs this future.
 pub async fn run_session(
     params: SessionParams,
-    mut audio: UnboundedReceiver<Vec<u8>>,
-    on_event: impl FnMut(SessionEvent),
+    audio: UnboundedReceiver<Vec<u8>>,
+    mut on_event: impl FnMut(SessionEvent),
 ) -> SessionOutcome {
+    let on_link_event = |event| {
+        if let LinkEvent::Session(event) = event {
+            on_event(event)
+        }
+    };
+    run_link(params, audio, on_link_event).await.session
+}
+
+/// [`run_session`], and also what the online service says besides the words: how the
+/// dictation is paid (an event) and the id of the transcription (in the outcome).
+pub async fn run_link(
+    params: SessionParams,
+    mut audio: UnboundedReceiver<Vec<u8>>,
+    on_event: impl FnMut(LinkEvent),
+) -> LinkOutcome {
     crate::install_tls_provider();
     let request = match request(&params) {
         Ok(request) => request,
-        Err(detail) => return SessionOutcome::not_started(Failure::Unknown, detail),
+        Err(detail) => return SessionOutcome::not_started(Failure::Unknown, detail).into(),
     };
     let mut socket = match timeout(params.connect_timeout, connect_async(request)).await {
         Err(_) => {
             return SessionOutcome::not_started(Failure::Slow, "connect timed out".to_string())
+                .into()
         }
         Ok(Err(error)) => {
             return SessionOutcome::not_started(from_ws_error(&error, false), error.to_string())
+                .into()
         }
         Ok(Ok((socket, _))) => socket,
     };
@@ -296,6 +373,7 @@ pub async fn run_session(
         transcript: TranscriptAccumulator::new(),
         on_event,
         billing: None,
+        task_uid: None,
         detail: None,
         ending: false,
     };
@@ -307,7 +385,7 @@ pub async fn run_session(
         if let Err(error) = socket.send(Message::text(params.config_json.clone())).await {
             break 'session reader.cause_of_break(&mut socket, error).await;
         }
-        (reader.on_event)(SessionEvent::Opened);
+        (reader.on_event)(LinkEvent::Session(SessionEvent::Opened));
         loop {
             tokio::select! {
                 chunk = audio.recv(), if !reader.ending => {
@@ -351,13 +429,16 @@ pub async fn run_session(
 
     // Best effort: the outcome does not depend on a clean close.
     let _ = timeout(CLOSE_WAIT, socket.close(None)).await;
-    SessionOutcome {
-        text: reader.transcript.live_text().trim().to_string(),
-        end,
-        audio_bytes,
-        opened: true,
-        billing: reader.billing,
-        detail: reader.detail,
+    LinkOutcome {
+        session: SessionOutcome {
+            text: reader.transcript.live_text().trim().to_string(),
+            end,
+            audio_bytes,
+            opened: true,
+            billing: reader.billing,
+            detail: reader.detail,
+        },
+        task_uid: reader.task_uid,
     }
 }
 
@@ -392,6 +473,24 @@ mod tests {
         assert_eq!(config["attempt_id"], "id-1");
         assert_eq!(config["purpose"], "dictation");
         assert_eq!(config["sample_rate"], 16000);
+    }
+
+    #[test]
+    fn a_dictation_tells_the_server_the_spoken_language() {
+        use crate::settings::SpokenLanguage;
+        let hints = |language: SpokenLanguage| {
+            let params =
+                SessionParams::dictation_in("http://h/api/ai/v1", "t", "id-1", language.hints());
+            let config: serde_json::Value = serde_json::from_str(&params.config_json).unwrap();
+            assert_eq!(config["attempt_id"], "id-1");
+            config["language_hints"].clone()
+        };
+        assert_eq!(
+            hints(SpokenLanguage::PersianAndEnglish),
+            serde_json::json!(["fa", "en"])
+        );
+        assert_eq!(hints(SpokenLanguage::Persian), serde_json::json!(["fa"]));
+        assert_eq!(hints(SpokenLanguage::English), serde_json::json!(["en"]));
     }
 
     #[test]

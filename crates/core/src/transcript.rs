@@ -36,10 +36,72 @@ impl TranscriptAccumulator {
     }
 }
 
+/// Removes `open … close` pieces (a tag or a bracketed mark with something inside).
+fn without_marks(text: &str, open: char, close: char) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(open) {
+        let inside = &rest[start + open.len_utf8()..];
+        match inside.find(close) {
+            Some(end) if end > 0 => {
+                out.push_str(&rest[..start]);
+                rest = &inside[end + close.len_utf8()..];
+            }
+            // "<>" or no closing mark: this one stays, the search goes on after it.
+            _ => {
+                out.push_str(&rest[..start + open.len_utf8()]);
+                rest = inside;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Removes what the recogniser adds that nobody said: tags (`<noise>`), bracketed marks
+/// (`[laughter]`) and a closing "end". The rule of the Android keyboard.
+pub fn clean_transcript(text: &str) -> String {
+    let text = without_marks(&without_marks(text, '<', '>'), '[', ']');
+    let body = text.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    let cut = body.len().saturating_sub(3);
+    let closing_end = body.is_char_boundary(cut)
+        && body[cut..].eq_ignore_ascii_case("end")
+        && !body[..cut]
+            .chars()
+            .next_back()
+            .is_some_and(|before| before.is_alphanumeric() || before == '_');
+    let text = if closing_end { &body[..cut] } else { &text };
+    text.trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::protocol::parse_server_message;
+
+    #[test]
+    fn marks_of_the_recogniser_are_removed() {
+        assert_eq!(
+            clean_transcript(" سلام <noise> دنیا [laughter] "),
+            "سلام  دنیا"
+        );
+        assert_eq!(clean_transcript("<end>"), "");
+        // Not marks: nothing inside, or never closed.
+        assert_eq!(clean_transcript("a <> b [] c"), "a <> b [] c");
+        assert_eq!(clean_transcript("۳ < ۵ و [باز"), "۳ < ۵ و [باز");
+        assert_eq!(clean_transcript("x <a<b> y"), "x  y");
+    }
+
+    #[test]
+    fn a_closing_end_is_removed_and_the_word_inside_a_sentence_is_not() {
+        assert_eq!(clean_transcript("سلام دنیا end."), "سلام دنیا");
+        assert_eq!(clean_transcript("سلام دنیا End . \n"), "سلام دنیا");
+        assert_eq!(clean_transcript("end"), "");
+        assert_eq!(clean_transcript("the end of it"), "the end of it");
+        assert_eq!(clean_transcript("we must bend."), "we must bend.");
+        assert_eq!(clean_transcript("سلام دنیا."), "سلام دنیا.");
+        assert_eq!(clean_transcript("  "), "");
+    }
 
     fn feed(lines: &[&str]) -> TranscriptAccumulator {
         let mut transcript = TranscriptAccumulator::new();

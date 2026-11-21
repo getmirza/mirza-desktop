@@ -133,6 +133,20 @@ pub fn insert_from_this_thread(text: &str) -> Result<InsertOutcome, InsertError>
     insert_with(text, &mut ThisThreadKeys)
 }
 
+/// Puts `text` on the clipboard and leaves it there (the copy buttons of the window).
+pub fn copy(text: &str) -> Result<(), String> {
+    let mut guard = CLIPBOARD.lock().map_err(|_| "clipboard lock".to_string())?;
+    if guard.is_none() {
+        *guard = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
+    }
+    match guard.as_mut() {
+        Some(clipboard) => clipboard
+            .set_text(text.to_owned())
+            .map_err(|e| e.to_string()),
+        None => Err("no clipboard".to_string()),
+    }
+}
+
 /// The text on the clipboard now, for the `paste_check` tool.
 pub fn clipboard_text() -> Option<String> {
     let mut guard = CLIPBOARD.lock().ok()?;

@@ -18,6 +18,8 @@ pub enum Failure {
     NoCredit,
     /// `subscription_exhausted`: the subscription's time ran out and there are no coins.
     SubscriptionExhausted,
+    /// `session_over`: the server closed this dictation; a new one can start.
+    SessionOver,
     NoInternet,
     /// The connection broke midway.
     Cut,
@@ -27,6 +29,8 @@ pub enum Failure {
     TooMany,
     NoMicrophone,
     NoSpeech,
+    /// The speech model on this machine did not load or failed while decoding.
+    OfflineEngine,
     Unknown,
 }
 
@@ -37,6 +41,7 @@ impl Failure {
             Failure::SignedOut => "signed_out",
             Failure::NoCredit => "insufficient_quota",
             Failure::SubscriptionExhausted => "subscription_exhausted",
+            Failure::SessionOver => "session_over",
             Failure::NoInternet => "no_internet",
             Failure::Cut => "connection_cut",
             Failure::Slow => "slow",
@@ -45,6 +50,7 @@ impl Failure {
             Failure::TooMany => "too_many",
             Failure::NoMicrophone => "no_microphone",
             Failure::NoSpeech => "no_speech",
+            Failure::OfflineEngine => "offline_engine",
             Failure::Unknown => "unknown",
         }
     }
@@ -59,6 +65,10 @@ impl Failure {
             // New on desktop: Android has no sentence for this case yet.
             Failure::SubscriptionExhausted => {
                 "زمان اشتراک دیکته تمام شده و اعتباری هم نمانده است؛ اشتراک را تمدید کنید یا از حساب میرزا اعتبار بخرید."
+            }
+            // New on desktop: the sentence of the iOS keyboard, with the shortcut for its button.
+            Failure::SessionOver => {
+                "این دیکته روی سرور بسته شد؛ دوباره میان‌بر را بزنید و ادامه دهید."
             }
             // Android: UserErrors.NO_INTERNET
             Failure::NoInternet => "اینترنت وصل نیست؛ وقتی وصل شد دوباره امتحان کنید.",
@@ -81,6 +91,10 @@ impl Failure {
             // Android: DictationController
             Failure::NoMicrophone => "میکروفون در دسترس نیست",
             Failure::NoSpeech => "صدایی شنیده نشد",
+            // New on desktop.
+            Failure::OfflineEngine => {
+                "دیکتهٔ آفلاین روی این دستگاه کار نکرد؛ دوباره امتحان کنید، یا در تنظیمات «آنلاین» را انتخاب کنید."
+            }
             // Android: UserErrors.UNKNOWN, without the report page.
             Failure::Unknown => "کار انجام نشد؛ دوباره امتحان کنید.",
         }
@@ -114,6 +128,7 @@ pub fn from_server_error(error: &ServerError) -> Failure {
     match error.error_code.as_deref() {
         Some("insufficient_quota") => return Failure::NoCredit,
         Some("subscription_exhausted") => return Failure::SubscriptionExhausted,
+        Some("session_over") => return Failure::SessionOver,
         _ => {}
     }
     match error.code.as_deref() {
@@ -203,6 +218,20 @@ mod tests {
     }
 
     #[test]
+    fn a_dictation_the_server_closed_says_to_start_again() {
+        let over = server_failure(
+            r#"{"type":"error","error_code":"session_over","retryable":true,"detail":"The session ended on the server; start a new one."}"#,
+        );
+        assert_eq!(over, Failure::SessionOver);
+        assert_eq!(
+            over.dictation_message(),
+            "دیکته انجام نشد. این دیکته روی سرور بسته شد؛ دوباره میان‌بر را بزنید و ادامه دهید."
+        );
+        // Nothing to do about the account.
+        assert!(!over.needs_user_action());
+    }
+
+    #[test]
     fn provider_and_internal_errors_are_the_server_being_down() {
         let raw = r#"{"type":"error","code":"provider_error","provider":"soniox","reason":"error_503","retryable":true,"detail":"Realtime session failed"}"#;
         assert_eq!(server_failure(raw), Failure::ServerDown);
@@ -279,6 +308,7 @@ mod tests {
             Failure::SignedOut,
             Failure::NoCredit,
             Failure::SubscriptionExhausted,
+            Failure::SessionOver,
             Failure::NoInternet,
             Failure::Cut,
             Failure::Slow,

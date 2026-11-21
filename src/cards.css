@@ -1,0 +1,84 @@
+/* The cards of src/cards.ts. */
+
+.plans {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+#subscription-text[hidden] + .plans {
+  margin-top: 0;
+}
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setting + .setting {
+  margin-top: 14px;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.choices button {
+  padding: 4px 10px;
+  font-size: 0.9rem;
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--border);
+}
+
+.choices button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.row[hidden] {
+  display: none;
+}
+
+.writings {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.writings li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.writings p {
+  display: -webkit-box;
+  flex: 1;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.writings span,
+.writings button {
+  flex-shrink: 0;
+}
+
+#history-title {
+  margin-top: 8px;
+}

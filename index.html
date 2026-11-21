@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>دیکتهٔ میرزا</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/offline.css" />
   </head>
   <body>
     <main>
@@ -61,6 +62,14 @@
           <p id="live-text" class="live" dir="auto"></p>
         </div>
 
+        <!-- The cards that need the Mirza service (src/cards.ts) -->
+        <div class="card">
+          <h2>اشتراک دیکتهٔ آنلاین</h2>
+          <p id="subscription-text" hidden></p>
+          <div id="plans" class="plans"></div>
+          <p id="buying" class="muted small" hidden>در حال باز کردن صفحهٔ پرداخت…</p>
+        </div>
+
         <div class="card">
           <h2>میان‌بر دیکته</h2>
           <div class="row">
@@ -70,11 +79,44 @@
           <p id="shortcut-message" class="small" hidden></p>
         </div>
 
+        <div class="card">
+          <h2>تنظیمات</h2>
+          <div class="setting">
+            <p>زبان گفتار</p>
+            <div id="languages" class="choices" role="group" aria-label="زبان گفتار"></div>
+          </div>
+          <div class="setting">
+            <p>مرتب‌سازی متن <span class="muted small">نگارش و جمله‌بندی پس از دیکته</span></p>
+            <div id="cleanup" class="choices" role="group" aria-label="مرتب‌سازی متن"></div>
+          </div>
+          <div class="setting">
+            <p>گزارش برنامه <span class="muted small">برای پشتیبانی؛ متن و صدای شما در آن نیست</span></p>
+            <div class="choices">
+              <button id="open-log-folder" type="button">باز کردن پوشهٔ گزارش</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>نوشته‌های اخیر</h2>
+          <div id="recent-title" class="row" hidden>
+            <p class="muted small">روی این دستگاه</p>
+            <button id="clear-recent" class="plain small" type="button">پاک کردن</button>
+          </div>
+          <ul id="recent" class="writings"></ul>
+          <p id="history-title" class="muted small" hidden>در حساب میرزا</p>
+          <ul id="history" class="writings"></ul>
+          <p id="writings-note" class="muted small" hidden></p>
+        </div>
+
         <footer>
           <span id="account" dir="auto"></span>
           <button id="sign-out" class="plain" type="button">بیرون آمدن از حساب</button>
         </footer>
       </section>
+
+      <!-- Online or offline dictation, and the downloads for offline (src/offline.ts) -->
+      <section id="offline" class="card" hidden></section>
 
       <p id="version" class="muted small version" dir="ltr"></p>
     </main>

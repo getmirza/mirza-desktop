@@ -56,6 +56,30 @@ impl MonoResampler {
     }
 }
 
+/// A WAV file (a 44-byte header, then the samples) of 16 kHz mono 16-bit PCM: the whole
+/// recording of a dictation, for the one-file send.
+pub fn wav_file(pcm: &[u8]) -> Vec<u8> {
+    use crate::protocol::{BYTES_PER_SECOND, SAMPLE_RATE};
+    let size = pcm.len().min(u32::MAX as usize - 36) as u32;
+    let mut file = Vec::with_capacity(44 + pcm.len());
+    file.extend_from_slice(b"RIFF");
+    file.extend_from_slice(&(36 + size).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    file.extend_from_slice(&16u32.to_le_bytes());
+    // PCM, one channel.
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    file.extend_from_slice(&(BYTES_PER_SECOND as u32).to_le_bytes());
+    // Bytes per sample frame, bits per sample.
+    file.extend_from_slice(&2u16.to_le_bytes());
+    file.extend_from_slice(&16u16.to_le_bytes());
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&size.to_le_bytes());
+    file.extend_from_slice(pcm);
+    file
+}
+
 fn to_s16(sample: f64) -> i16 {
     (sample.clamp(-1.0, 1.0) * f64::from(i16::MAX)).round() as i16
 }
@@ -82,6 +106,30 @@ mod tests {
             .chunks_exact(2)
             .map(|b| i16::from_le_bytes([b[0], b[1]]))
             .collect()
+    }
+
+    #[test]
+    fn the_wav_file_is_a_header_and_then_the_samples() {
+        let pcm: Vec<u8> = (0..32_000u32).map(|i| (i % 251) as u8).collect();
+        let wav = wav_file(&pcm);
+        assert_eq!(wav.len(), 44 + 32_000);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(
+            u32::from_le_bytes(wav[4..8].try_into().unwrap()),
+            36 + 32_000
+        );
+        assert_eq!(&wav[8..16], b"WAVEfmt ");
+        assert_eq!(u32::from_le_bytes(wav[16..20].try_into().unwrap()), 16);
+        // PCM, mono, 16 kHz, 32 000 bytes a second, 2 bytes a frame, 16 bits.
+        assert_eq!(u16::from_le_bytes(wav[20..22].try_into().unwrap()), 1);
+        assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 1);
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);
+        assert_eq!(u32::from_le_bytes(wav[28..32].try_into().unwrap()), 32_000);
+        assert_eq!(u16::from_le_bytes(wav[32..34].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16);
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 32_000);
+        assert_eq!(&wav[44..], &pcm[..]);
     }
 
     #[test]

@@ -1,10 +1,13 @@
 //! Mirza dictation for the desktop: a tray app that types what the user says into
 //! the focused app. The logic that needs no devices is in `mirza-desktop-core`.
 
+mod cards;
+mod cleanup;
 mod dictation;
 pub mod insert;
 mod keychain;
 mod mic;
+mod offline;
 mod sign_in;
 mod state;
 mod tray;
@@ -97,10 +100,9 @@ fn set_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
                 .to_string(),
         );
     }
-    let saved = Settings {
-        shortcut: wanted.clone(),
-    }
-    .save(&shared.config_dir);
+    let saved = Settings::update(&shared.config_dir, |settings| {
+        settings.shortcut = wanted.clone()
+    });
     shared.log.info(
         "shortcut_changed",
         None,
@@ -163,6 +165,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sign_in_task: Mutex::new(None),
     });
     app.manage(shared.clone());
+    cards::setup(&handle, &settings, app.path().app_data_dir()?);
     shared.log.info(
         "app_start",
         None,
@@ -176,6 +179,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         ],
     );
 
+    offline::setup(&handle)?;
     tray::build(&handle)?;
 
     if let Err(error) = app.global_shortcut().register(settings.shortcut.as_str()) {
@@ -207,6 +211,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             ),
         }
         publish(&handle);
+        cards::refresh_soon(&handle);
     });
     Ok(())
 }
@@ -250,8 +255,24 @@ pub fn run() {
             sign_out,
             toggle_dictation,
             dismiss_notice,
+            cards::cards_get,
+            cards::cards_refresh,
+            cards::buy_plan,
+            cards::set_language,
+            cards::set_cleanup,
+            cards::clear_recent,
+            cards::copy_text,
+            cards::open_log_folder,
             open_accessibility_settings,
             set_shortcut,
+            offline::offline_get,
+            offline::offline_set_mode,
+            offline::offline_set_language,
+            offline::offline_use,
+            offline::offline_download,
+            offline::offline_stop,
+            offline::offline_delete,
+            offline::offline_delete_all,
         ])
         .build(tauri::generate_context!());
     match app {
