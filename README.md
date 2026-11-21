@@ -74,6 +74,19 @@ scripts/x11-check.sh             # start, shortcut and paste on a virtual X11 de
 scripts/x11-offline-check.sh     # offline dictation from a virtual microphone into a text field
 ```
 
+The Windows app is built on Linux too, in Docker (`docker/windows-build.Dockerfile`): the same
+tests and the real-model test run as Windows programs under Wine, and the installer is the
+NSIS setup `.exe` (the MSI needs WiX, which runs only on Windows). The first run downloads
+the Microsoft SDK and C runtime with `cargo xwin`, accepting their licence.
+
+```sh
+scripts/windows-build.sh          # tests (under Wine), lints, release .exe
+scripts/windows-build.sh bundle   # the same, then the setup .exe into dist-windows/
+```
+
+The macOS app needs a Mac (Apple's SDK may only be used on Apple hardware), so it is built only in
+GitHub Actions.
+
 Every push to `main` and every pull request builds the installers for the three systems
 in GitHub Actions (`.github/workflows/build.yml`); they are attached to the run as
 artifacts.
